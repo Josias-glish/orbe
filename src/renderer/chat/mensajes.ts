@@ -1,3 +1,4 @@
+import type { AvisoModo } from '../../shared/modos'
 import type { AccionVista, AvisoMemoria, ErrorOrbe, EstadoAccion, FuenteVista, MotivoFin, ParteContexto } from '../../shared/tipos'
 import { crearChipsAdjuntos, crearIcono } from './contexto-ui'
 import { renderizarMarkdown } from './markdown'
@@ -59,6 +60,21 @@ export class RespuestaEnCurso {
     this.indicador.setAttribute('aria-label', 'Claude está pensando')
     for (let i = 0; i < 3; i++) this.indicador.append(elemento('span'))
     this.el.append(this.indicador)
+  }
+
+  /**
+   * v2:interfaz — la etiqueta discreta del modo que eligió el router para esta respuesta. Va la primera, fuera de los
+   * tramos de texto (no entra en lo que se copia, se lee en voz alta o se guarda). Si llega otro aviso, se sustituye.
+   */
+  ponerModo(aviso: AvisoModo): void {
+    let etiqueta = this.el.querySelector<HTMLElement>(':scope > .etiqueta-modo')
+    if (!etiqueta) {
+      etiqueta = elemento('span', 'etiqueta-modo')
+      this.el.prepend(etiqueta)
+    }
+    etiqueta.dataset['modo'] = aviso.modo
+    etiqueta.textContent = aviso.nombre
+    etiqueta.title = `Modo: ${aviso.nombre}${aviso.skill ? ` · skill ${aviso.skill}` : ''}`
   }
 
   /** Todo el texto de la respuesta, tramo a tramo (sin las líneas de acción). */

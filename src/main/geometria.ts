@@ -58,6 +58,28 @@ export function dentroDe(rect: Rect, area: Rect): Rect {
   return { ...rect, x, y }
 }
 
+/**
+ * Lo que la caja del orbe plegado puede salirse del área de trabajo: es un cuadrado de 150 px y el conejo no llega a
+ * sus bordes (es transparente al ratón fuera de su centro). Sin esta holgura el conejo se quedaba a ~25 px del borde
+ * de la pantalla y «rebotaba» al soltarlo allí.
+ */
+export const HOLGURA_ORBE = { x: 24, arriba: 0, abajo: 6 }
+
+/** Como `dentroDe`, pero para el orbe plegado: deja salir solo su margen transparente (ver HOLGURA_ORBE). */
+export function dentroDeOrbe(rect: Rect, area: Rect): Rect {
+  const h = HOLGURA_ORBE
+  return dentroDe(rect, { x: area.x - h.x, y: area.y - h.arriba, width: area.width + 2 * h.x, height: area.height + h.arriba + h.abajo })
+}
+
+/**
+ * Dónde va la ventana mientras se arrastra: sigue al cursor con el mismo agarre y SIEMPRE con el tamaño que le dimos.
+ * El tamaño nunca se lee de vuelta de la ventana: con el escalado de Windows al 150 % `getBounds()` lo devuelve
+ * redondeado hacia arriba (150 → 151) y, reescrito en cada movimiento, la ventana crecía mientras se arrastraba.
+ */
+export function rectArrastre(cursor: { x: number; y: number }, agarre: { dx: number; dy: number }, tam: { width: number; height: number }): Rect {
+  return { width: tam.width, height: tam.height, x: Math.round(cursor.x - agarre.dx), y: Math.round(cursor.y - agarre.dy) }
+}
+
 /** Esquina inferior derecha del área de trabajo, con un pequeño margen. */
 export function posicionPorDefecto(area: Rect): Rect {
   return {

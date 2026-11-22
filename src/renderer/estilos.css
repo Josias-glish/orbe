@@ -1,13 +1,19 @@
 :root {
+  /* Oscuro siempre (v2): los controles nativos (select, barras) también se pintan oscuros. */
+  color-scheme: dark;
   --cian: #22d3ee;
   --violeta: #8b5cf6;
   --panel-fondo: rgba(14, 16, 34, 0.89);
   --panel-borde: rgba(139, 150, 255, 0.22);
   --texto: #e8eaff;
-  --texto-suave: #98a0c8;
+  /* AA (v2): #98a0c8 daba 3,9:1 sobre las tarjetas con escritorio claro detrás; este da 4,9:1. */
+  --texto-suave: #adb4d9;
   --superficie: rgba(255, 255, 255, 0.055);
   --linea: rgba(255, 255, 255, 0.08);
-  --error: #fb7185;
+  /* AA (v2): #fb7185 daba 3,7:1 en el peor fondo; este da 5,3:1. */
+  --error: #fda4af;
+  /* Borde de los campos de texto: 3:1 frente al panel (WCAG 1.4.11); --linea queda para separadores. */
+  --borde-control: rgba(255, 255, 255, 0.36);
   --caja-orbe: 150px;
   --mono: 'Cascadia Code', 'Cascadia Mono', Consolas, 'Courier New', monospace;
 }
@@ -664,7 +670,7 @@ input {
   padding: 8px 12px;
   resize: none;
   border-radius: 14px;
-  border: 1px solid var(--linea);
+  border: 1px solid var(--borde-control);
   background: var(--superficie);
   outline: none;
   user-select: text;
@@ -686,7 +692,8 @@ input {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  color: #fff;
+  /* AA (v2): el icono blanco daba 1,8:1 sobre el cian; oscuro da 4,4:1 en el violeta y 10:1 en el cian. */
+  color: #0e1022;
   background: linear-gradient(135deg, var(--cian), var(--violeta));
   cursor: pointer;
   transition:
@@ -1146,7 +1153,7 @@ input {
 }
 .historial-item-fecha {
   font-size: 11px;
-  opacity: 0.6;
+  color: var(--texto-suave);
 }
 .potencia-cabecera {
   display: flex;
@@ -1508,7 +1515,7 @@ input {
   font-size: 13px;
   line-height: 1.4;
   border-radius: 12px;
-  border: 1px solid var(--linea);
+  border: 1px solid var(--borde-control);
   background: var(--superficie);
   outline: none;
   resize: none;
@@ -1926,7 +1933,8 @@ input {
   border-radius: 10px;
   display: grid;
   place-items: center;
-  background: #f43f5e;
+  /* AA (v2): blanco sobre #f43f5e daba 3,7:1 con texto de 11 px; sobre #e11d48 da 4,7:1. */
+  background: #e11d48;
   color: #fff;
   font-size: 11px;
   font-weight: 700;
@@ -2803,7 +2811,7 @@ select.memoria-campo option {
   display: grid;
   place-items: center;
   height: 140px;
-  color: var(--violeta);
+  color: #c4b5fd; /* AA (v2): el violeta daba 3,3:1 sobre el panel */
   font-weight: 700;
 }
 .pdf-lado {
@@ -2966,4 +2974,34 @@ select.memoria-campo option {
   .tutorial-foco {
     transition: none;
   }
+}
+
+/* === v2:interfaz === */
+/* Chip de la tarea en segundo plano (cabecera): cian mientras trabaja, ámbar si pide permiso, rosa si falló. */
+.chip-segundo-plano {
+  cursor: pointer;
+}
+.chip-segundo-plano[data-estado='trabajando'] {
+  color: var(--cian);
+}
+.chip-segundo-plano[data-estado='esperando_permiso'] {
+  color: #fbbf24;
+}
+.chip-segundo-plano[data-estado='fallida'] {
+  color: var(--error);
+}
+/* Etiqueta del modo que eligió Orbe para la respuesta: pequeña y discreta (borde y fondo tenues), pero el texto con
+   --texto-suave (4,9:1 en el peor fondo), sin bajar su opacidad. */
+.etiqueta-modo {
+  display: inline-block;
+  margin: 0 0 4px;
+  padding: 0 7px;
+  font-size: 10.5px;
+  line-height: 16px;
+  letter-spacing: 0.02em;
+  color: var(--texto-suave);
+  border: 1px solid rgba(173, 180, 217, 0.22);
+  border-radius: 999px;
+  background: rgba(173, 180, 217, 0.06);
+  user-select: none;
 }

@@ -13,6 +13,9 @@ import { disenoPorId } from '../shared/disenos'
 import { Bocadillo } from './companero'
 import { SO } from './sistema'
 
+// Oscuro siempre (decisión del usuario): no hay interruptor de tema. Lo marca aquí para los estilos y para QA.
+document.documentElement.dataset['tema'] = 'oscuro'
+
 // index.html trae los atajos de Windows; en macOS se escriben con ⌘ (el atajo es CommandOrControl).
 if (SO.nombre === 'macOS') {
   const ayuda = document.querySelector('.vacio-ayuda')
@@ -21,6 +24,8 @@ if (SO.nombre === 'macOS') {
 }
 
 const UMBRAL_ARRASTRE = 4
+/** Mantener pulsado sin mover no es un clic (ni medio doble clic): pulsar y mantener solo sirve para arrastrar. */
+const PULSACION_LARGA_MS = 500
 /** Elementos que reciben sus propios clics: no deben iniciar un arrastre de la ventana. */
 const INTERACTIVOS = 'button, a, input, textarea, summary, [data-no-arrastre]'
 
@@ -68,6 +73,11 @@ async function montarFigura(): Promise<void> {
       return
     } catch (e) {
       console.warn('[orbe] Personaje 3D no disponible:', e)
+      // Si el que falla es el diseño que cargó el usuario, se quita y vuelve el conejo (decisión del usuario).
+      if (recursos.propio) {
+        await window.orbe.disenoQuitar().catch(() => undefined)
+        return montarFigura()
+      }
       caja.classList.remove('con-3d')
       apariencia = 'personaje'
     }
@@ -154,6 +164,10 @@ const figuraLista = montarFigura().then(() => {
   )
 })
 let menuPersonaje: MenuPersonaje | null = null
+// «Cargar tu diseño 3D» y «Volver al conejo» (Ajustes): con la figura 3D puesta se cambia al momento, sin reiniciar.
+window.addEventListener('orbe:figura', () => {
+  if (apariencia === '3d') void figuraLista.then(() => montarFigura())
+})
 window.orbe.alCursor((p) => orbe.mirarA(p.x, p.y))
 const panel = new PanelChat(orbe)
 void panel.restaurarConversacion()
@@ -180,14 +194,14 @@ window.orbe.alCompanero(({ comentario, ancla }) => {
 
 /** Distingue clic de arrastre sobre un elemento: el arrastre mueve la ventana, el clic ejecuta `alClic`. */
 function hacerArrastrable(elemento: HTMLElement, alClic?: () => void, gestos?: { alEmpezar(): void; alSoltar(): void }): void {
-  let inicio: { x: number; y: number } | null = null
+  let inicio: { x: number; y: number; t: number } | null = null
   let arrastrando = false
 
   elemento.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return
     if ((e.target as HTMLElement).closest(INTERACTIVOS)) return
     elemento.setPointerCapture(e.pointerId)
-    inicio = { x: e.screenX, y: e.screenY }
+    inicio = { x: e.screenX, y: e.screenY, t: performance.now() }
     arrastrando = false
   })
 
@@ -209,7 +223,7 @@ function hacerArrastrable(elemento: HTMLElement, alClic?: () => void, gestos?: {
     if (arrastrando) {
       window.orbe.arrastreFin()
       gestos?.alSoltar()
-    } else if (e.type === 'pointerup') alClic?.()
+    } else if (e.type === 'pointerup' && performance.now() - inicio.t < PULSACION_LARGA_MS) alClic?.()
     inicio = null
     arrastrando = false
     elemento.classList.remove('arrastrando')

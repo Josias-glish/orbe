@@ -14,6 +14,7 @@ import {
   type PeticionConfig,
   type ResultadoConfig
 } from '../shared/tipos'
+import { CANAL_MODO_TURNO, type AvisoModo } from '../shared/modos' // v2:interfaz
 
 /** Suscripción a un canal que devuelve la función para cancelarla. */
 function suscribir<T>(canal: string, cb: (valor: T) => void): () => void {
@@ -118,7 +119,13 @@ const api: ApiOrbe = {
   gmailConectar: () => ipcRenderer.invoke(CANALES.gmailConectar),
   gmailCancelar: () => ipcRenderer.send(CANALES.gmailCancelar),
 
-  metricasLeer: (cuenta, actualizar) => ipcRenderer.invoke(CANALES.metricasLeer, cuenta, actualizar)
+  metricasLeer: (cuenta, actualizar) => ipcRenderer.invoke(CANALES.metricasLeer, cuenta, actualizar),
+
+  // v2:interfaz
+  disenoEstado: () => ipcRenderer.invoke(CANALES.disenoEstado),
+  disenoCargar: () => ipcRenderer.invoke(CANALES.disenoCargar),
+  disenoQuitar: () => ipcRenderer.invoke(CANALES.disenoQuitar),
+  alModo: (cb) => suscribir<AvisoModo>(CANAL_MODO_TURNO, cb)
 }
 
 contextBridge.exposeInMainWorld('orbe', api)

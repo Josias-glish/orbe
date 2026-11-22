@@ -5,13 +5,17 @@ import { guardarAjustes, leerAjustes } from './ajustes'
 import {
   TAM_BOCADILLO,
   TAM_COLAPSADO,
+  TAM_PANEL_POR_DEFECTO,
   anclarEn,
   dentroDe,
+  dentroDeOrbe,
   disposicionExpandida,
   panelDeVentana,
   posicionPorDefecto,
+  rectArrastre,
   rectColapsadoDesde,
   redimensionar,
+  tamVentanaExpandida,
   type ModoRedimension,
   type DisposicionExpandida,
   type Rect
@@ -29,7 +33,8 @@ export class VentanaOrbe {
   private ancla: DisposicionExpandida['ancla'] = { horizontal: 'derecha', vertical: 'abajo' }
   /** Rectángulo de la ventana colapsada; es el que se recuerda entre sesiones. */
   private colapsado: Rect
-  private arrastre: { dx: number; dy: number } | null = null
+  /** Arrastre en curso: dónde se agarró la ventana (cursor menos esquina) y el último rectángulo que se le dio. */
+  private arrastre: { dx: number; dy: number; rect: Rect } | null = null
   /** Redimensión en curso: dónde empezó el puntero, cómo era la ventana y qué ejes se mueven. */
   private redimension: { x0: number; y0: number; inicial: Rect; modo: ModoRedimension } | null = null
   /**
@@ -141,7 +146,7 @@ export class VentanaOrbe {
         const a = d.workArea
         return centro.x >= a.x && centro.x <= a.x + a.width && centro.y >= a.y && centro.y <= a.y + a.height
       })
-      if (visible) return dentroDe(rect, this.areaDe(centro))
+      if (visible) return dentroDeOrbe(rect, this.areaDe(centro))
     }
     return posicionPorDefecto(primaria)
   }
@@ -156,6 +161,12 @@ export class VentanaOrbe {
     if (this.ventana.isDestroyed() || !this.ventana.isVisible()) return
     this.ventana.setAlwaysOnTop(true, 'screen-saver')
     this.ventana.moveTop()
+  }
+
+  /** El tamaño que le hemos dado a la ventana (nunca el que devuelve Windows, que viene redondeado). */
+  private tamanoActual(): { width: number; height: number } {
+    if (this.expandido) return this.tamanoFijado ?? tamVentanaExpandida(TAM_PANEL_POR_DEFECTO)
+    return this.bocadillo ? TAM_BOCADILLO : TAM_COLAPSADO
   }
 
   private estado(): EstadoVentana {
@@ -321,29 +332,33 @@ export class VentanaOrbe {
       if (propia(evento)) this.redimensionarFin()
     })
 
-    ipcMain.on(CANALES.arrastreInicio, (evento, x: number, y: number) => {
+    // Las coordenadas que manda la interfaz (screenX/screenY) se ignoran: el cursor se lee aquí, en el mismo sistema
+    // de coordenadas que usa setBounds. Con dos pantallas de distinto escalado, las de la página pueden no coincidir
+    // con las de Electron (no verificado con dos monitores reales); así no puede haber salto al cruzar de una a otra.
+    ipcMain.on(CANALES.arrastreInicio, (evento) => {
       if (!propia(evento)) return
       // Arrastrar con el bocadillo a la vista: primero vuelve a ser solo el personaje.
       if (this.bocadillo) this.mostrarBocadillo(false)
+      const cursor = screen.getCursorScreenPoint()
       const [wx, wy] = this.ventana.getPosition()
-      this.arrastre = { dx: x - wx, dy: y - wy }
+      this.arrastre = { dx: cursor.x - wx, dy: cursor.y - wy, rect: { ...this.tamanoActual(), x: wx, y: wy } }
     })
 
-    ipcMain.on(CANALES.arrastreMover, (evento, x: number, y: number) => {
+    ipcMain.on(CANALES.arrastreMover, (evento) => {
       if (!propia(evento) || !this.arrastre) return
-      // setBounds con el tamaño fijo evita la deriva de tamaño de setPosition con escalado fraccionario.
-      const actual = this.ventana.getBounds()
-      const destino = { ...actual, x: Math.round(x - this.arrastre.dx), y: Math.round(y - this.arrastre.dy) }
-      this.ventana.setBounds(destino)
+      this.arrastre.rect = rectArrastre(screen.getCursorScreenPoint(), this.arrastre, this.tamanoActual())
+      this.ventana.setBounds(this.arrastre.rect)
     })
 
     ipcMain.on(CANALES.arrastreFin, (evento) => {
       if (!propia(evento) || !this.arrastre) return
+      const { rect } = this.arrastre
       this.arrastre = null
-      const actual = this.ventana.getBounds()
-      const area = this.areaDe({ x: actual.x + actual.width / 2, y: actual.y + actual.height / 2 })
-      const ajustado = dentroDe(actual, area)
-      if (ajustado.x !== actual.x || ajustado.y !== actual.y) this.ventana.setBounds(ajustado)
+      // Se recoloca en el área de trabajo de la pantalla donde cae su centro (la de esa pantalla, no la principal).
+      const area = this.areaDe({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 })
+      const ajustado = this.expandido ? dentroDe(rect, area) : dentroDeOrbe(rect, area)
+      // Siempre, aunque no se mueva: al cruzar a una pantalla con otro escalado Windows reescala la ventana.
+      this.ventana.setBounds(ajustado)
       this.colapsado = this.expandido ? rectColapsadoDesde(ajustado, this.ancla) : ajustado
       guardarAjustes({ posicion: { x: this.colapsado.x, y: this.colapsado.y } })
     })
