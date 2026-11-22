@@ -52,7 +52,13 @@ export function leerArchivosEnv(rutas: string[]): LecturaEnv {
   return { valores, usados }
 }
 
+/** La API necesita el id completo. */
 export const MODELO_POR_DEFECTO = 'claude-sonnet-5-5'
+/**
+ * Con el CLI, el alias `sonnet`: según la documentación de Claude Code (code.claude.com/docs/en/model-config, consultada
+ * el 22-nov-2026) «resolve to the newest version on the Anthropic API», hoy Sonnet 5.5. Así sigue al último sin tocar Orbe.
+ */
+export const MODELO_CLI_POR_DEFECTO = 'sonnet'
 export const CONTEXTO_MAX_POR_DEFECTO = 8000
 export const ATAJO_PANEL_POR_DEFECTO = 'CommandOrControl+Shift+Space'
 export const ATAJO_LEER_POR_DEFECTO = 'CommandOrControl+Shift+Alt+Space'
@@ -66,9 +72,11 @@ export const URL_OPENAI_POR_DEFECTO = 'https://api.openai.com/v1'
 export const INSTRUCCIONES_VOZ_POR_DEFECTO =
   'Habla en español con un tono sereno, elegante y ligeramente británico, como un mayordomo digital muy competente: ' +
   'voz grave y pausada, cortés, con un toque de ingenio discreto. Sin exagerar ni dramatizar.'
-export const ESFUERZO_POR_DEFECTO: Esfuerzo = 'medium'
+// Decisión del usuario (22-nov): Sonnet con esfuerzo alto; lo trivial lo responde Haiku por el router.
+export const ESFUERZO_POR_DEFECTO: Esfuerzo = 'high'
 export const ESFUERZOS: readonly Esfuerzo[] = NIVELES_ESFUERZO
-export const PASOS_AGENTE_POR_DEFECTO = 15
+/** Sin tope de pasos (B5, decisión del usuario del 22-nov): quedan Detener, los permisos y el vigilante de bucles. */
+export const PASOS_AGENTE_POR_DEFECTO = Number.POSITIVE_INFINITY
 export const BUSQUEDAS_MAX_POR_DEFECTO = 5
 
 export interface ConfigCompanero {
@@ -123,7 +131,7 @@ export interface Config {
   agente: {
     /** ORBE_AGENTE: encendido salvo que se apague con 0/no/off. */
     activo: boolean
-    /** Máximo de rondas de herramientas por tarea. */
+    /** Máximo de rondas de herramientas por tarea; `Infinity` (por defecto) = sin tope. */
     pasos: number
     /** Máximo de búsquedas web por petición (búsqueda nativa de la API de Claude); 0 la apaga. */
     busquedaMax: number
@@ -205,8 +213,8 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
   const pasosLeidos = leer('ORBE_AGENTE_PASOS')
   if (pasosLeidos) {
     const n = Number(pasosLeidos)
-    if (Number.isInteger(n) && n >= 1 && n <= 25) pasosAgente = n
-    else avisos.push(`ORBE_AGENTE_PASOS="${pasosLeidos}" no es válido (un entero entre 1 y 25); uso ${pasosAgente}.`)
+    if (Number.isInteger(n) && n >= 1) pasosAgente = n
+    else if (!/^(0|no|ninguno|sin tope)$/i.test(pasosLeidos)) avisos.push(`ORBE_AGENTE_PASOS="${pasosLeidos}" no es válido (un entero desde 1, o 0 para sin tope); queda sin tope.`)
   }
 
   let visionProveedor: ProveedorVision = 'ninguno'
@@ -342,10 +350,11 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
   }
 
   const eccLeido = leer('ORBE_ECC')
-  let ecc = false
+  // B6 (22-nov): ECC activo por defecto; ORBE_ECC=0 lo apaga.
+  let ecc = true
   if (eccLeido) {
     const b = leerBooleano(eccLeido)
-    if (b === undefined) avisos.push(`ORBE_ECC="${eccLeido}" no es válido (1 o 0); queda apagado.`)
+    if (b === undefined) avisos.push(`ORBE_ECC="${eccLeido}" no es válido (1 o 0); queda activo.`)
     else ecc = b
   }
 
@@ -379,7 +388,7 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
   }
 
   // Con `openai` el modelo hay que elegirlo: el de Claude por defecto no existiría en ese servicio.
-  const modelo = leer('ORBE_MODELO') || (proveedor === 'openai' ? '' : MODELO_POR_DEFECTO)
+  const modelo = leer('ORBE_MODELO') || (proveedor === 'openai' ? '' : proveedor === 'cli' ? MODELO_CLI_POR_DEFECTO : MODELO_POR_DEFECTO)
   if (proveedor === 'openai' && !modelo) avisos.push('ORBE_PROVEEDOR=openai necesita ORBE_MODELO (por ejemplo gpt-4o-mini).')
 
   const openaiUrl = leer('ORBE_OPENAI_URL') || URL_OPENAI_POR_DEFECTO
@@ -440,6 +449,8 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
 
 /** «claude-sonnet-5-5» → «Sonnet 5.5». Si no reconoce el formato, devuelve el id tal cual. */
 export function nombreLegibleModelo(modelo: string): string {
+  // Los alias del CLI (`sonnet`, `haiku`, `opus`): la familia, sin versión (la decide el CLI).
+  if (/^(sonnet|haiku|opus|fable)$/.test(modelo)) return modelo[0].toUpperCase() + modelo.slice(1)
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(modelo)
   if (!m) return modelo
   const familia = m[1][0].toUpperCase() + m[1].slice(1)

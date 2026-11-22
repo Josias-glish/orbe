@@ -116,7 +116,7 @@ type Lanzar = typeof spawn
  * para mí solo»). Usa su suscripción, sin claves, sin herramientas, sin MCP, sin sus ajustes ni sesión guardada. A
  * diferencia de Ollama, el texto de la actividad (app, título, web) sí sale a los servidores de Anthropic.
  */
-export async function pedirHaiku(o: { rutaCli: string; cwd: string; sistema: string; mensaje: string; modelo?: string; lanzar?: Lanzar }): Promise<string> {
+export async function pedirHaiku(o: { rutaCli: string; cwd: string; sistema: string; mensaje: string; modelo?: string; lanzar?: Lanzar; limiteMs?: number }): Promise<string> {
   mkdirSync(o.cwd, { recursive: true })
   const env: NodeJS.ProcessEnv = { ...process.env }
   for (const v of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_PLUGIN_DIRS']) delete env[v]
@@ -124,7 +124,7 @@ export async function pedirHaiku(o: { rutaCli: string; cwd: string; sistema: str
   const hijo = (o.lanzar ?? spawn)(o.rutaCli, args, { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   const salida = await new Promise<string>((resolver, rechazar) => {
     let texto = ''
-    const fin = setTimeout(() => (hijo.kill(), rechazar(new Error('Haiku tardó demasiado.'))), 90_000)
+    const fin = setTimeout(() => (hijo.kill(), rechazar(new Error('Haiku tardó demasiado.'))), o.limiteMs ?? 90_000)
     hijo.stdout?.setEncoding('utf8')
     hijo.stdout?.on('data', (t: string) => (texto += t))
     hijo.on('error', (e) => (clearTimeout(fin), rechazar(e)))

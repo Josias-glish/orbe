@@ -202,8 +202,9 @@ describe('ProveedorCli', () => {
       expect(l.args).toContain('high')
       expect(l.env['ANTHROPIC_API_KEY']).toBeUndefined()
       expect(l.env['ANTHROPIC_AUTH_TOKEN']).toBeUndefined()
-      // Herramientas largas (ECC, permisos esperando): el CLI no las corta antes de 30 min.
-      expect(l.env['MCP_TOOL_TIMEOUT']).toBe('1800000')
+      // Sin tope de duración (B5): el valor por defecto documentado del CLI (~28 h) y sin vigilante de inactividad.
+      expect(l.env['MCP_TOOL_TIMEOUT']).toBe('100000000')
+      expect(l.env['CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT']).toBe('0')
       expect(l.cwd).toContain('orbe-cli-')
     } finally {
       delete process.env['ANTHROPIC_API_KEY']

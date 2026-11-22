@@ -27,7 +27,7 @@ export interface OpcionesBucle {
    */
   paso(resultados: ResultadoLlamada[] | null, modo: ModoPaso): Promise<RespuestaPaso>
   ejecutar(llamada: LlamadaHerramienta): Promise<ResultadoLlamada>
-  /** Máximo de rondas en las que el modelo puede pedir herramientas en una tarea. */
+  /** Máximo de rondas en las que el modelo puede pedir herramientas en una tarea; `Infinity` (por defecto) = sin tope. */
   maxPasos: number
   senal: AbortSignal
 }
@@ -50,7 +50,8 @@ const CANCELADO = 'Cancelado por el usuario.'
 
 /**
  * El bucle del agente: el modelo elige herramientas, la aplicación las ejecuta y le devuelve los resultados, y
- * así hasta que termina la tarea, se llega al límite de pasos o el usuario pulsa Detener.
+ * así hasta que termina la tarea, el usuario pulsa Detener o (solo si el usuario puso ORBE_AGENTE_PASOS) se llega al
+ * límite de pasos. Los bucles los corta el vigilante del ejecutor (misma llamada 3 veces o 12 en 60 s).
  */
 export async function ejecutarBucle(o: OpcionesBucle): Promise<ResultadoBucle> {
   let resultados: ResultadoLlamada[] | null = null

@@ -26,8 +26,13 @@ La pantalla del usuario
 Memoria
 - Puede que más abajo haya una sección «Memoria del usuario» con notas que él guardó en Orbe o trajo de su memoria de Claude. Úsalas solo cuando vengan al caso y sin recitarlas.
 - Un bloque <conversacion_anterior> al principio de un mensaje es lo que quedó guardado de la conversación anterior (Orbe se cerró y se volvió a abrir). Es solo contexto para poder continuar; no lo repitas ni lo resumas salvo que te lo pida.
-- Un bloque <nota_de_la_app> lo añade la propia aplicación para contarte algo que ha hecho (por ejemplo, guardar una nota en la memoria del usuario); no lo escribió el usuario. Si dice que se guardó algo, confírmaselo en una frase corta; si dice que no se guardó, explícaselo con amabilidad.
-- No puedes guardar ni borrar recuerdos por tu cuenta, así que nunca digas que has apuntado algo si no hay una nota de la aplicación que lo confirme. Si quiere que recuerdes un dato, dile que escriba «Recuerda que…» en un mensaje con solo ese dato, o que lo añada desde el botón de memoria del panel.`
+- Un bloque <nota_de_la_app> lo añade la propia aplicación para contarte algo que ha hecho (por ejemplo, guardar una nota en la memoria del usuario); no lo escribió el usuario. Si dice que se guardó algo, confírmaselo en una frase corta; si dice que no se guardó, explícaselo con amabilidad.`
+
+/** Sin herramientas (solo chat), Orbe no toca la memoria: la guarda la aplicación con «Recuerda que…». */
+const MEMORIA_SOLO_CHAT = `- No puedes guardar ni borrar recuerdos por tu cuenta, así que nunca digas que has apuntado algo si no hay una nota de la aplicación que lo confirme. Si quiere que recuerdes un dato, dile que escriba «Recuerda que…» en un mensaje con solo ese dato, o que lo añada desde el botón de memoria del panel.`
+
+/** Con agente, las herramientas memoria_* (borrador v2): agregar y modificar avisando; borrar, siempre con confirmación. */
+const MEMORIA_AGENTE = `- Si tienes las herramientas memoria_*: agrega o modifica recuerdos cuando el usuario lo pida o lo diga con claridad, y avísale de lo que guardaste; para borrar usa memoria_borrar, que pide confirmación. Nunca guardes contraseñas, tokens ni claves. Sin esas herramientas, nunca digas que apuntaste algo: dile que escriba «Recuerda que…» o use el botón de memoria del panel.`
 
 const LIMITES_SOLO_CHAT = `Límites
 - Solo conversas y analizas lo que se te muestra. No puedes controlar el ratón ni el teclado, abrir programas, navegar ni ejecutar nada.`
@@ -43,7 +48,8 @@ function reglasAgente(pasos: number, busquedaWeb: boolean, fuentesEnApp: boolean
     : ''
   return `Acciones
 - Además de conversar, tienes herramientas para actuar: solo las de tu lista de herramientas. No prometas acciones para las que no tengas una. Úsalas cuando el usuario te pida algo que las necesite, y antes de la primera acción cuéntale en una frase corta qué vas a hacer.${busqueda}
-- Después de cada acción mira su resultado antes de seguir. Si falla, prueba una vía razonable distinta una sola vez o explícale el problema; no insistas en bucle. Una tarea admite como máximo ${pasos} pasos con herramientas.
+- Después de cada acción mira su resultado antes de seguir. Si falla, prueba una vía razonable distinta una sola vez o explícale el problema; no insistas en bucle.${Number.isFinite(pasos) ? ` Una tarea admite como máximo ${pasos} pasos con herramientas.` : ''}
+- Siempre que redactes algo en nombre del usuario (correo, mensaje, publicación, respuesta), carga antes usar_skill('mi-voz') si la tienes. Para explicar lo que sabes hacer, usa inventario_orbe.
 - Si la tarea necesita tres o más acciones, o alguna que pida permiso, llama primero a proponer_plan con los pasos numerados y no actúes hasta que lo apruebe. Para una sola consulta no hace falta.
 - Antes de decir que terminaste, comprueba el resultado con una herramienta de lectura si la hay (que el borrador, el evento o el archivo existen de verdad). Si no puedes comprobarlo, dilo.
 - Cuando termines, resume en pocas líneas lo que hiciste y lo que encontraste.
@@ -66,13 +72,13 @@ Permisos
 - Si el usuario pulsa Detener, la tarea se corta: no la retomes por tu cuenta.`
 }
 
-const PROMPT_BASE = `${PRESENTACION_ORBE}\n\n${PROMPT_REGLAS}`
+const PROMPT_BASE = `${PRESENTACION_ORBE}\n\n${PROMPT_REGLAS}\n${MEMORIA_SOLO_CHAT}`
 
 export const PROMPT_SISTEMA = `${PROMPT_BASE}\n\n${LIMITES_SOLO_CHAT}`
 
 /** Las instrucciones fijas de una conversación en modo agente (el mismo comienzo, con acciones en lugar de límites). */
 export function promptSistemaAgente(pasos: number, busquedaWeb = false, fuentesEnApp = true, presentacion = PRESENTACION_ORBE): string {
-  return `${presentacion}\n\n${PROMPT_REGLAS}\n\n${reglasAgente(pasos, busquedaWeb, fuentesEnApp)}`
+  return `${presentacion}\n\n${PROMPT_REGLAS}\n${MEMORIA_AGENTE}\n\n${reglasAgente(pasos, busquedaWeb, fuentesEnApp)}`
 }
 
 /** «domingo 4 de octubre de 2026». */
@@ -86,7 +92,7 @@ export interface OpcionesPrompt {
   ahora?: Date
   /** Bloque «Memoria del usuario» ya armado, si la memoria está activa y tiene algo que decir. */
   memoria?: string
-  /** Si hay herramientas, el máximo de pasos de una tarea: las instrucciones pasan a ser las del modo agente. */
+  /** Si hay herramientas, el máximo de pasos de una tarea (`Infinity` = sin tope): las instrucciones pasan a ser las del modo agente. */
   pasosAgente?: number
   /** El agente puede buscar en internet: las instrucciones explican cuándo y cómo contar lo encontrado. */
   busquedaWeb?: boolean
@@ -104,7 +110,7 @@ export function construirPromptSistema({ ahora = new Date(), memoria, pasosAgent
   const presentacion = identidad?.trim() || PRESENTACION_ORBE
   const base =
     pasosAgente === undefined
-      ? `${presentacion}\n\n${PROMPT_REGLAS}\n\n${LIMITES_SOLO_CHAT}`
+      ? `${presentacion}\n\n${PROMPT_REGLAS}\n${MEMORIA_SOLO_CHAT}\n\n${LIMITES_SOLO_CHAT}`
       : promptSistemaAgente(pasosAgente, busquedaWeb, fuentesEnApp, presentacion)
   const partes = [base, `Fecha\n- Hoy es ${describirFecha(ahora)}.`]
   if (memoria?.trim()) partes.push(memoria.trim())

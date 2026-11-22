@@ -91,6 +91,12 @@ import { fichaWikipedia } from './companero/wikipedia'
 import { ProveedorConmutable, registrarPrivado } from './chat/privado'
 import { ProveedorOpenai } from './chat/proveedor-openai'
 import { ServicioVision } from './vision/servicio'
+// v2:cerebro
+import type { Inventario } from '../shared/capacidades'
+import { crearHerramientaInventario } from './agente/herramientas/inventario'
+import { escribirInventario, generarInventario, textoCapacidades } from './inventario'
+import { crearRouter, LIMITE_HAIKU_MS } from './router/router'
+// fin v2:cerebro
 
 const modoHumo = process.argv.includes('--smoke')
 // Con --real, la prueba de humo habla con Claude de verdad (gasta unos céntimos de tu plan).
@@ -426,7 +432,11 @@ app.whenReady().then(async () => {
   companero?.iniciar()
   app.once('will-quit', () => companero?.detener())
   const nombresAgentes = (): string[] => new AlmacenAgentes(join(datos, 'agentes')).listar().map((a) => a.nombre)
+  // v2:cerebro — el inventario se genera justo después del registro (la herramienta lo lee cuando se la llama).
+  let inventario: Inventario | null = null
+  // fin v2:cerebro
   const registro = crearRegistro(config, sistema, [
+    crearHerramientaInventario(() => inventario), // v2:cerebro
     ...gmail,
     ...instagram,
     crearHerramientaCrecimiento(metricas),
@@ -449,6 +459,36 @@ app.whenReady().then(async () => {
     ...composio,
     ...pc
   ])
+  // v2:cerebro — B3: inventario real en <userData>/inventario.json, regenerado en cada arranque.
+  // Al integrar: `capacidades: crearRegistroCapacidades(...)` (Skills) y `conectores: conectoresInventario` (Conectores).
+  inventario = generarInventario({
+    version: app.getVersion(),
+    registro,
+    activas: {
+      pantalla: true,
+      busquedaWeb: config.agente.busquedaMax > 0 && config.proveedor !== 'openai',
+      memoria: true,
+      tareas: true,
+      dictado: config.dictado.disponible,
+      voz: true,
+      vision: config.vision.proveedor !== 'ninguno'
+    }
+  })
+  try {
+    escribirInventario(join(datos, 'inventario.json'), inventario)
+  } catch {
+    console.warn('[orbe] No he podido escribir inventario.json.')
+  }
+  // B4: router con Haiku por el CLI (suscripción). En humo, sin CLI o con otro proveedor: solo reglas locales.
+  const rutaCliRouter = config.proveedor === 'cli' && !modoHumo ? resolverRutaCli(config.rutaCli || undefined) : null
+  const router = crearRouter({
+    respuestaCapacidades: () => (inventario ? textoCapacidades(inventario) : null),
+    haiku: rutaCliRouter
+      ? (sistemaRouter, mensaje) =>
+          pedirHaiku({ rutaCli: rutaCliRouter, cwd: join(datos, 'router-cli'), sistema: sistemaRouter, mensaje, limiteMs: LIMITE_HAIKU_MS })
+      : undefined
+  })
+  // fin v2:cerebro
   // Leer el menú Inicio tarda unos segundos (PowerShell): se adelanta cuando Orbe ya arrancó, para que «abre Spotify» sea inmediato.
   if (!modoHumo && config.agente.activo && config.proveedor !== 'cli') {
     setTimeout(() => void sistema.catalogo.cargar().catch(() => {}), 20_000).unref()
@@ -593,7 +633,9 @@ app.whenReady().then(async () => {
     },
     memoria,
     contadorUso,
-    () => proveedor.privado
+    () => proveedor.privado,
+    // v2:cerebro — al integrar: `iniciarSegundoPlano: (encargo, titulo) => segundoPlano.iniciar(encargo, titulo)` (Memoria).
+    { router, archivoRegistro: join(datos, 'router.log') }
   )
 
   // Detener todo (N7): el atajo y la bandeja cortan la respuesta del chat y las tareas de fondo a la vez.
