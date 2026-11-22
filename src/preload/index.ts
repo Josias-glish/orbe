@@ -12,8 +12,10 @@ import {
   type EventoPantalla,
   type OrdenApp,
   type PeticionConfig,
-  type ResultadoConfig
+  type ResultadoConfig,
+  type VistaSegundoPlano // v2:memoria
 } from '../shared/tipos'
+import { CANALES_SEGUNDO_PLANO } from '../shared/segundo-plano' // v2:memoria
 
 /** Suscripción a un canal que devuelve la función para cancelarla. */
 function suscribir<T>(canal: string, cb: (valor: T) => void): () => void {
@@ -118,7 +120,16 @@ const api: ApiOrbe = {
   gmailConectar: () => ipcRenderer.invoke(CANALES.gmailConectar),
   gmailCancelar: () => ipcRenderer.send(CANALES.gmailCancelar),
 
-  metricasLeer: (cuenta, actualizar) => ipcRenderer.invoke(CANALES.metricasLeer, cuenta, actualizar)
+  metricasLeer: (cuenta, actualizar) => ipcRenderer.invoke(CANALES.metricasLeer, cuenta, actualizar),
+
+  // v2:memoria
+  memoriaRecuperar: () => ipcRenderer.invoke(CANALES.memoriaRecuperar),
+  segundoPlanoEstado: () => ipcRenderer.invoke(CANALES_SEGUNDO_PLANO.estado),
+  segundoPlanoIniciar: (encargo, titulo) => ipcRenderer.invoke(CANALES_SEGUNDO_PLANO.iniciar, encargo, titulo),
+  segundoPlanoDetener: () => ipcRenderer.invoke(CANALES_SEGUNDO_PLANO.detener),
+  segundoPlanoVentana: (mostrar) => ipcRenderer.invoke(CANALES_SEGUNDO_PLANO.ventana, mostrar === true),
+  segundoPlanoResponder: (confirmacionId, permitir) => ipcRenderer.invoke(CANALES.segundoPlanoResponder, confirmacionId, permitir),
+  alSegundoPlano: (cb) => suscribir<VistaSegundoPlano>(CANALES_SEGUNDO_PLANO.evento, cb)
 }
 
 contextBridge.exposeInMainWorld('orbe', api)

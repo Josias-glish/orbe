@@ -91,6 +91,11 @@ import { fichaWikipedia } from './companero/wikipedia'
 import { ProveedorConmutable, registrarPrivado } from './chat/privado'
 import { ProveedorOpenai } from './chat/proveedor-openai'
 import { ServicioVision } from './vision/servicio'
+// v2:memoria
+import { crearHerramientasMemoria } from './agente/herramientas/memoria'
+import { crearHerramientaSegundoPlano } from './agente/herramientas/segundo-plano'
+import { ServicioSegundoPlano } from './segundo-plano/servicio'
+import { VentanaSegundoPlano, registrarSegundoPlano } from './segundo-plano/ventana'
 
 const modoHumo = process.argv.includes('--smoke')
 // Con --real, la prueba de humo habla con Claude de verdad (gasta unos céntimos de tu plan).
@@ -426,6 +431,8 @@ app.whenReady().then(async () => {
   companero?.iniciar()
   app.once('will-quit', () => companero?.detener())
   const nombresAgentes = (): string[] => new AlmacenAgentes(join(datos, 'agentes')).listar().map((a) => a.nombre)
+  // v2:memoria — el segundo plano se crea más abajo (necesita el contador de uso); la herramienta lo llama después.
+  let segundoPlano: ServicioSegundoPlano | null = null
   const registro = crearRegistro(config, sistema, [
     ...gmail,
     ...instagram,
@@ -447,6 +454,9 @@ app.whenReady().then(async () => {
         ]
       : []),
     ...composio,
+    // v2:memoria — memoria editable (B9) y tareas en segundo plano (B10).
+    ...crearHerramientasMemoria(memoria),
+    crearHerramientaSegundoPlano((encargo, titulo) => segundoPlano?.iniciar(encargo, titulo) ?? { ok: false, motivo: 'El segundo plano aún no está listo.' }),
     ...pc
   ])
   // Leer el menú Inicio tarda unos segundos (PowerShell): se adelanta cuando Orbe ya arrancó, para que «abre Spotify» sea inmediato.
@@ -538,7 +548,35 @@ app.whenReady().then(async () => {
       return undefined
     }
   })
-  registrarTareas(orbe.ventana, tareas)
+  // v2:memoria — segundo plano (B10): una tarea a la vez, en su ventana; sus permisos salen también en la tarjeta del chat.
+  const ventanaSegundoPlano = new VentanaSegundoPlano(urlDev, join(__dirname, '../renderer/segundo-plano/index.html'))
+  const canalSegundoPlano = registrarSegundoPlano(
+    () => (orbe.ventana.isDestroyed() ? null : orbe.ventana.webContents),
+    ventanaSegundoPlano,
+    () => servicioSegundoPlano
+  )
+  const servicioSegundoPlano = new ServicioSegundoPlano({
+    crearProveedor: () => (modoHumo && !humoReal ? new ProveedorDemo() : crearProveedor(config, datos, bloquePrompt, registro)),
+    bus: actividad,
+    contador: contadorUso,
+    identidad: perfilDe(config.identidad),
+    notificar: (titulo, cuerpo) => {
+      if (modoHumo || !Notification.isSupported()) return
+      const aviso = new Notification({ title: titulo, body: cuerpo, silent: false })
+      aviso.on('click', () => ventanaSegundoPlano.abrir(true))
+      aviso.show()
+    },
+    globo: (texto) => mostrarBocadillo(orbe, { id: `segundo-plano-${Date.now()}`, texto, tipo: 'recomendacion', app: 'segundo plano', pelicula: false }),
+    abrirVentana: () => ventanaSegundoPlano.abrir(),
+    alCambio: (t) => {
+      canalSegundoPlano.emitir(t)
+      // La tarjeta de permisos del chat se refresca con el estado de Tareas.
+      if (!orbe.ventana.isDestroyed()) orbe.ventana.webContents.send(CANALES.tareasCambio)
+    }
+  })
+  segundoPlano = servicioSegundoPlano
+  app.once('will-quit', () => servicioSegundoPlano.cerrar())
+  registrarTareas(orbe.ventana, tareas, servicioSegundoPlano)
   tareas.iniciar()
   if (!modoHumo) {
     // Activadores (P3): cada 5 min miran correo, comentarios y carpetas; lo nuevo lanza la tarea con eso como contexto.
@@ -600,6 +638,7 @@ app.whenReady().then(async () => {
   const detenerTodo = (): void => {
     servicioChat?.cancelarActivo()
     tareas.cancelarTodo()
+    servicioSegundoPlano.detener() // v2:memoria
     void controlPc?.terminar()
   }
   pararPorUsuario = detenerTodo
@@ -680,7 +719,7 @@ app.whenReady().then(async () => {
       },
       () => orbe.estaVisible,
       app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources'),
-      () => (servicioChat?.hayTurno ?? false) || tareas.ocupado,
+      () => (servicioChat?.hayTurno ?? false) || tareas.ocupado || servicioSegundoPlano.ocupado,
       () => (actualizador.estado.fase === 'lista' ? actualizador.estado.version : null)
     )
   }

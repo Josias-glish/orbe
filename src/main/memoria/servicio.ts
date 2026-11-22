@@ -1,4 +1,5 @@
 import type {
+  TipoMemoria,
   AvisoMemoria,
   CambiosRecuerdo,
   ConversacionArchivada,
@@ -9,7 +10,7 @@ import type {
   InicioMemoria,
   ResultadoMemoria
 } from '../../shared/tipos'
-import { AlmacenMemoria, MAX_CUERPO, MAX_DESCRIPCION, MAX_RECUERDOS, type Recuerdo } from './almacen'
+import { AlmacenMemoria, MAX_BORRADOS, MAX_CUERPO, MAX_DESCRIPCION, MAX_RECUERDOS, type Borrado, type Recuerdo } from './almacen'
 import { construirBloqueMemoria } from './bloque'
 import { detectarOrdenRecordar } from './captura'
 import { AlmacenConversacion, construirHistorialPrevio, tituloDe } from './conversacion'
@@ -114,6 +115,7 @@ export class ServicioMemoria {
   estado(): EstadoMemoria {
     const recuerdos = this.almacen.listar()
     const bloque = construirBloqueMemoria(recuerdos.map((r) => paraPrompt(r, this.caduco(r))), this.opciones.max)
+    const ultimo = this.ultimoBorrado()
     return {
       activa: this.activa(),
       propuestas: this.propuestas(recuerdos),
@@ -132,7 +134,9 @@ export class ServicioMemoria {
       })),
       presupuesto: { usados: bloque.usados, max: this.opciones.max, omitidos: bloque.omitidos },
       carpeta: this.opciones.carpeta,
-      hayConversacion: this.conversacion.hay()
+      hayConversacion: this.conversacion.hay(),
+      // v2:memoria — lo último borrado, para el botón «Recuperar».
+      ...(ultimo ? { recuperable: { id: ultimo.id, titulo: ultimo.titulo } } : {})
     }
   }
 
@@ -150,7 +154,8 @@ export class ServicioMemoria {
   private crearNota(
     texto: string,
     forzar: boolean,
-    fuente: string
+    fuente: string,
+    extra: { tipo?: TipoMemoria; resumen?: string } = {}
   ): { ok: true; id: string; duplicado: boolean } | { ok: false; error: string; motivo: string; sensible?: boolean } {
     const cuerpo = texto.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
     if (!cuerpo) return { ok: false, error: 'Escribe algo que Orbe deba recordar.', motivo: 'no hay nada que guardar' }
@@ -172,8 +177,12 @@ export class ServicioMemoria {
         motivo: `ya hay ${MAX_RECUERDOS} recuerdos guardados`
       }
     }
+    const resumen = extra.resumen?.replace(/\s+/g, ' ').trim()
+    if (resumen && resumen.length > MAX_DESCRIPCION) {
+      return { ok: false, error: `El resumen es demasiado largo (máximo ${MAX_DESCRIPCION} caracteres).`, motivo: 'el resumen es demasiado largo' }
+    }
     if (!forzar) {
-      const sensible = buscarSensible(cuerpo)
+      const sensible = buscarSensible(resumen ? `${resumen}\n${cuerpo}` : cuerpo)
       if (sensible) {
         return {
           ok: false,
@@ -184,11 +193,12 @@ export class ServicioMemoria {
       }
     }
 
-    const id = this.almacen.idLibre(`nota-${resumir(cuerpo, 40)}`)
+    const tipo = extra.tipo ?? 'nota'
+    const id = this.almacen.idLibre(`${tipo}-${resumir(cuerpo, 40)}`)
     this.almacen.guardar({
       id,
-      tipo: 'nota',
-      descripcion: resumir(cuerpo, 140),
+      tipo,
+      descripcion: resumen || resumir(cuerpo, 140),
       cuerpo,
       origen: 'usuario',
       fuente,
@@ -249,14 +259,9 @@ export class ServicioMemoria {
     if (!p) return { ok: false, error: 'Esa propuesta ya no está.' }
     const config = this.almacen.config()
     if (aceptar) {
-      // Si venía de Claude, no se vuelve a importar.
-      const clave = Object.keys(config.importados).find((k) => config.importados[k].id === p.archivar)
-      if (clave) {
-        delete config.importados[clave]
-        if (!config.ignorados.includes(clave)) config.ignorados.push(clave)
-        this.almacen.guardarConfig(config)
-      }
-      this.almacen.archivar(p.archivar)
+      // Como un borrado: a `_archivo/`, recuperable, y si venía de Claude no se vuelve a importar.
+      const r = this.almacen.obtener(p.archivar)
+      if (r) this.apartar(r)
     } else {
       config.descartadas = [...(config.descartadas ?? []), id].slice(-500)
       this.almacen.guardarConfig(config)
@@ -264,18 +269,116 @@ export class ServicioMemoria {
     return { ok: true, estado: this.estado() }
   }
 
+  /**
+   * Borra un recuerdo: se aparta a `_archivo/` y queda anotado para poder recuperarlo (decisión del usuario del
+   * 22-nov: lo borrado no se pierde). Si venía de Claude, se ignora para que una nueva importación no lo resucite.
+   */
   borrar(id: string): ResultadoMemoria {
     const r = this.almacen.obtener(id)
     if (!r) return { ok: false, error: 'Ese recuerdo ya no existe.' }
+    if (!this.apartar(r)) return { ok: false, error: 'No se pudo apartar el recuerdo.' }
+    return { ok: true, id, estado: this.estado() }
+  }
+
+  /** Mueve un recuerdo a `_archivo/` y lo apunta en la lista de borrados (el más reciente, al final). */
+  private apartar(r: Recuerdo): boolean {
     const config = this.almacen.config()
-    const clave = Object.keys(config.importados).find((k) => config.importados[k].id === id)
+    const clave = Object.keys(config.importados).find((k) => config.importados[k].id === r.id)
+    const archivo = this.almacen.archivar(r.id)
+    if (!archivo) return false
+    const borrado: Borrado = {
+      id: r.id,
+      archivo,
+      titulo: r.descripcion,
+      fecha: this.ahora().toISOString(),
+      ...(clave ? { importado: { clave, registro: config.importados[clave] } } : {})
+    }
     if (clave) {
       delete config.importados[clave]
       if (!config.ignorados.includes(clave)) config.ignorados.push(clave)
-      this.almacen.guardarConfig(config)
     }
-    this.almacen.borrar(id)
-    return { ok: true, estado: this.estado() }
+    config.borrados = [...(config.borrados ?? []), borrado].slice(-MAX_BORRADOS)
+    this.almacen.guardarConfig(config)
+    return true
+  }
+
+  /** Lo último que se borró (y aún se puede recuperar). */
+  ultimoBorrado(): Borrado | null {
+    const lista = this.almacen.config().borrados ?? []
+    return lista[lista.length - 1] ?? null
+  }
+
+  /**
+   * Deshace un borrado: el último, o el de ese id. El recuerdo vuelve tal como estaba (si su id ya está ocupado, con
+   * uno nuevo) y, si venía de Claude, recupera su registro de importación para que no se importe dos veces.
+   */
+  recuperar(id?: string): ResultadoMemoria {
+    const config = this.almacen.config()
+    const lista = config.borrados ?? []
+    const indice = id === undefined ? lista.length - 1 : lista.map((b) => b.id).lastIndexOf(id)
+    const b = lista[indice]
+    if (!b) return { ok: false, error: id ? 'No hay ningún borrado reciente con ese id.' : 'No hay nada borrado que recuperar.' }
+    if (this.almacen.listar().length >= MAX_RECUERDOS) return { ok: false, error: `Ya hay ${MAX_RECUERDOS} recuerdos. Borra alguno antes.` }
+    const nuevoId = this.almacen.obtener(b.id) ? this.almacen.idLibre(b.id) : b.id
+    config.borrados = lista.filter((_, i) => i !== indice)
+    if (!this.almacen.restaurar(b.archivo, nuevoId)) {
+      // El archivo ya no está en `_archivo/` (se movió a mano): se olvida la entrada.
+      this.almacen.guardarConfig(config)
+      return { ok: false, error: 'Ese recuerdo ya no está en el archivo: no se puede recuperar.' }
+    }
+    if (b.importado) {
+      const clave = b.importado.clave
+      config.importados[clave] = { ...b.importado.registro, id: nuevoId }
+      config.ignorados = config.ignorados.filter((k) => k !== clave)
+    }
+    this.almacen.guardarConfig(config)
+    return { ok: true, id: nuevoId, estado: this.estado() }
+  }
+
+  // v2:memoria — lo que usan las herramientas del agente (memoria_agregar, memoria_modificar, memoria_listar).
+
+  /** Crea un recuerdo pedido por el modelo. Nunca se fuerza: lo que parece una clave no se guarda. */
+  agregar(
+    texto: string,
+    extra: { tipo?: TipoMemoria; resumen?: string; fuente?: string } = {}
+  ): { ok: true; id: string; duplicado: boolean; titulo: string } | { ok: false; motivo: string } {
+    if (!this.activa()) return { ok: false, motivo: 'la memoria está desactivada (el usuario puede activarla desde el gestor de memoria)' }
+    const r = this.crearNota(texto, false, extra.fuente ?? this.fuenteChat(), extra)
+    if (!r.ok) return { ok: false, motivo: r.motivo }
+    return { ...r, titulo: this.almacen.obtener(r.id)?.descripcion ?? '' }
+  }
+
+  /**
+   * Cambia el texto de un recuerdo. Si su resumen se sacó del texto anterior (no lo escribió nadie), se rehace con el
+   * nuevo para que no quede desfasado; si se da `resumen`, manda ese. Lo que parece una clave no se guarda.
+   */
+  modificar(id: string, texto: string, resumen?: string): ResultadoMemoria {
+    const actual = this.almacen.obtener(id)
+    if (!actual) return { ok: false, error: 'Ese recuerdo no existe (mira los id con memoria_listar).' }
+    const cuerpo = texto.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+    if (!cuerpo) return { ok: false, error: 'El texto nuevo está vacío. Para quitarlo, usa memoria_borrar.' }
+    const automatico = actual.descripcion === resumir(actual.cuerpo, 140)
+    const titulo = resumen?.trim() || (automatico ? resumir(cuerpo, 140) : undefined)
+    return this.actualizar(id, { cuerpo, ...(titulo ? { titulo } : {}) })
+  }
+
+  /** Los recuerdos con su id, para que el modelo sepa cuál cambiar o borrar. Con `filtro`, solo los que lo contienen. */
+  listarBreve(filtro?: string): Array<Pick<Recuerdo, 'id' | 'tipo' | 'descripcion' | 'usar'>> {
+    const plano = (t: string): string =>
+      t
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+    const f = filtro ? plano(filtro).trim() : ''
+    return this.almacen
+      .listar()
+      .filter((r) => !f || plano(`${r.id} ${r.descripcion} ${r.cuerpo}`).includes(f))
+      .map((r) => ({ id: r.id, tipo: r.tipo, descripcion: r.descripcion, usar: r.usar }))
+  }
+
+  /** Un recuerdo por su id (para enseñárselo al usuario antes de borrarlo). */
+  obtener(id: string): Recuerdo | null {
+    return this.almacen.obtener(id)
   }
 
   /** Borra todos los recuerdos (la conversación guardada se olvida con «Nueva conversación»). */

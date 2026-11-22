@@ -41,7 +41,24 @@ export interface ConfigMemoria {
   ignorados: string[]
   /** Propuestas de limpieza que el usuario descartó: no se vuelven a proponer. */
   descartadas?: string[]
+  /** Lo último que se apartó a `_archivo/` (lo más reciente al final): se puede recuperar. */
+  borrados?: Borrado[]
 }
+
+/** Un recuerdo apartado a `_archivo/`: dónde quedó y lo necesario para devolverlo tal como estaba. */
+export interface Borrado {
+  id: string
+  /** Nombre del archivo dentro de `_archivo/`. */
+  archivo: string
+  titulo: string
+  /** ISO 8601. */
+  fecha: string
+  /** Si venía de la memoria de Claude: su registro de importación, para que al recuperarlo no se importe dos veces. */
+  importado?: { clave: string; registro: RegistroImportado }
+}
+
+/** Cuántos borrados se recuerdan para poder deshacerlos. */
+export const MAX_BORRADOS = 20
 
 const CONFIG_POR_DEFECTO = (): ConfigMemoria => ({
   version: 1,
@@ -143,13 +160,29 @@ export class AlmacenMemoria {
     return true
   }
 
-  /** Lo aparta a `_archivo/` (no se borra: se puede recuperar moviéndolo de vuelta). */
-  archivar(id: string): boolean {
+  /**
+   * Lo aparta a `_archivo/` (no se borra: se puede recuperar moviéndolo de vuelta). Devuelve el nombre del archivo
+   * dentro de `_archivo/`, o null si no existía.
+   */
+  archivar(id: string): string | null {
     const ruta = this.rutaDe(id)
-    if (!existsSync(ruta)) return false
+    if (!existsSync(ruta)) return null
     const destino = join(this.carpeta, '_archivo')
     mkdirSync(destino, { recursive: true })
-    renameSync(ruta, join(destino, `${id}-${Date.now()}.md`))
+    let nombre = `${id}-${Date.now()}.md`
+    for (let n = 2; existsSync(join(destino, nombre)); n++) nombre = `${id}-${Date.now()}-${n}.md`
+    renameSync(ruta, join(destino, nombre))
+    return nombre
+  }
+
+  /** Devuelve un archivo de `_archivo/` a la memoria con el id dado (que debe estar libre). */
+  restaurar(archivo: string, id: string): boolean {
+    // Solo nombres planos que salieron de `archivar`: nada de rutas.
+    if (!/^[a-z0-9][a-z0-9_-]*\.md$/i.test(archivo)) return false
+    const origen = join(this.carpeta, '_archivo', archivo)
+    const ruta = this.rutaDe(id)
+    if (!existsSync(origen) || existsSync(ruta)) return false
+    renameSync(origen, ruta)
     return true
   }
 
@@ -179,7 +212,12 @@ export class AlmacenMemoria {
         bienvenida: typeof leida.bienvenida === 'string' ? leida.bienvenida : null,
         importados: leida.importados && typeof leida.importados === 'object' ? leida.importados : {},
         ignorados: Array.isArray(leida.ignorados) ? leida.ignorados.filter((x) => typeof x === 'string') : [],
-        descartadas: Array.isArray(leida.descartadas) ? leida.descartadas.filter((x) => typeof x === 'string') : []
+        descartadas: Array.isArray(leida.descartadas) ? leida.descartadas.filter((x) => typeof x === 'string') : [],
+        borrados: Array.isArray(leida.borrados)
+          ? leida.borrados.filter(
+              (b): b is Borrado => !!b && typeof b === 'object' && typeof b.id === 'string' && typeof b.archivo === 'string' && typeof b.titulo === 'string'
+            )
+          : []
       }
     } catch {
       return CONFIG_POR_DEFECTO()
