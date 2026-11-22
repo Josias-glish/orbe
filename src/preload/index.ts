@@ -141,6 +141,7 @@ const api: ApiOrbe = {
   chromeEmparejar: () => ipcRenderer.invoke(CANALES_CHROME.emparejar),
   chromeOlvidar: () => ipcRenderer.invoke(CANALES_CHROME.olvidar),
   chromeCarpeta: () => ipcRenderer.send(CANALES_CHROME.carpeta),
+  alPreguntaChrome: (cb) => suscribir<string>(CANALES_CHROME.pregunta, cb),
   // fin v2:chrome
   // v2:interfaz
   disenoEstado: () => ipcRenderer.invoke(CANALES.disenoEstado),

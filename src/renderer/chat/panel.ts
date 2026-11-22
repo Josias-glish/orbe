@@ -320,6 +320,7 @@ export class PanelChat {
     // v2:interfaz — el Cerebro avisa del modo antes de cada respuesta; sin aviso no se pinta etiqueta.
     window.orbe.alModo((aviso) => this.turno?.respuesta.ponerModo(aviso))
     window.orbe.alEventoPantalla((evento) => this.alEventoPantalla(evento))
+    window.orbe.alPreguntaChrome((texto) => this.alPedirEnvio(texto)) // v2:integración
     window.orbe.alOrdenApp((orden) => {
       if (orden === 'nueva-conversacion') void this.nuevaConversacion()
     })

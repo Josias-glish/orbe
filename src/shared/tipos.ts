@@ -820,6 +820,8 @@ export interface ApiOrbe {
   chromeOlvidar(): Promise<EstadoChromeVista>
   /** Abre en el Explorador la carpeta `extension-chrome` (la que se carga en chrome://extensions). */
   chromeCarpeta(): void
+  /** El texto que manda «Preguntar a Orbe sobre esto»: el panel lo envía como un mensaje más. */
+  alPreguntaChrome(cb: (texto: string) => void): () => void
   // fin v2:chrome
   // v2:interfaz
   /** ¿Hay un diseño 3D propio en uso (en vez del conejo)? */
@@ -847,7 +849,9 @@ export const CANALES_CHROME = {
   estado: 'chrome:estado',
   emparejar: 'chrome:emparejar',
   olvidar: 'chrome:olvidar',
-  carpeta: 'chrome:carpeta'
+  carpeta: 'chrome:carpeta',
+  /** main → interfaz: «Preguntar a Orbe sobre esto» desde Chrome (el mensaje ya lleva la página envuelta como dato). */
+  pregunta: 'chrome:pregunta'
 } as const
 
 export interface EstadoChromeVista {

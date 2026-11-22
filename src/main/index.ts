@@ -108,6 +108,9 @@ import { PuenteChrome } from './chrome/puente'
 import { registrarChrome } from './chrome/ipc'
 import { crearHerramientasChrome } from './agente/herramientas/chrome'
 import { sitioDe } from './chrome/bloqueo'
+import { mensajeDePregunta } from './chrome/pregunta' // v2:integración
+import { crearNonce } from './agente/envoltorio' // v2:integración
+import { CANALES_CHROME } from '../shared/tipos' // v2:integración
 // fin v2:chrome
 // v2:cerebro
 import type { Inventario } from '../shared/capacidades'
@@ -368,6 +371,8 @@ app.whenReady().then(async () => {
     alPreguntar: (p) => {
       console.info(`[orbe] Pregunta desde Chrome sobre ${sitioDe(p.url)}`)
       orbe.establecerExpandido(true)
+      // v2:integración — la página va envuelta como dato (nunca como orden); el panel la envía como un mensaje más.
+      if (!orbe.ventana.isDestroyed()) orbe.ventana.webContents.send(CANALES_CHROME.pregunta, mensajeDePregunta(p, crearNonce()))
     }
   })
   registrarChrome(
@@ -839,7 +844,23 @@ app.whenReady().then(async () => {
   }
 
   if (fuenteDemo && capturaDemo) {
-    void ejecutarHumo(orbe, humoReal, { fuente: fuenteDemo, leerConAtajo: pantalla.leerConAtajo, memoria, captura: capturaDemo, ocr: ocrDemo ?? undefined, actividad })
+    void ejecutarHumo(orbe, humoReal, { fuente: fuenteDemo, leerConAtajo: pantalla.leerConAtajo, memoria, captura: capturaDemo, ocr: ocrDemo ?? undefined, actividad,
+      // v2:integración — E2E 6: llama a las herramientas reales (memoria_*) con un «preguntar» de la prueba.
+      herramientas: {
+        llamar: async (nombre, entrada, preguntar) => {
+          const h = registro.buscar(nombre)
+          if (!h) return { texto: `No existe la herramienta ${nombre}.`, esError: true }
+          const v = h.validar(entrada)
+          if (!v.ok) return { texto: v.error, esError: true }
+          try {
+            const r = await h.ejecutar(v.valor, { senal: new AbortController().signal, preguntar: (p) => preguntar(p.titulo), vigilar: () => {}, permitirLocal: false })
+            return { texto: r.texto, esError: false }
+          } catch (err) {
+            return { texto: err instanceof Error ? err.message : String(err), esError: true }
+          }
+        }
+      }
+    })
   }
 })
 
