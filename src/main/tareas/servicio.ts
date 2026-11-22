@@ -15,8 +15,10 @@ const HISTORIAL_MAX = 20
 const RESULTADO_MAX = 6000
 /** Si Orbe estuvo cerrado y una tarea se pasó de hora hace más de esto, no se recupera: se espera a la siguiente. */
 export const RECUPERAR_MAX_MS = 12 * 3_600_000
-/** Una tarea que tarda más se detiene. */
-export const DURACION_MAX_MS = 15 * 60_000
+/*
+ * Sin tope de duración (decisión del usuario del 22-nov, B5): una tarea trabaja lo que necesite. Se para con Detener,
+ * «Detener todo» o al cerrar Orbe; lo que sí caduca, por seguridad, es un permiso sin respuesta.
+ */
 /** Una petición de permiso sin respuesta en este tiempo cuenta como «no». */
 export const PERMISO_MAX_MS = 30 * 60_000
 const TICK_MS = 30_000
@@ -45,6 +47,10 @@ export interface DependenciasTareas {
    * null la salta sin llamar al modelo (nada que hacer, sin gasto).
    */
   instruccion?: (tarea: TareaVista) => string | null | undefined
+  /** v2:memoria — el texto que recibe el modelo (por defecto, `promptTarea`); el segundo plano usa el suyo. */
+  prompt?: (tarea: TareaVista & { anterior?: string }, cuando: number) => string
+  /** v2:memoria — cada acción (herramienta) que lanza una tarea, para enseñar su progreso con detalle. */
+  alAccion?: (tareaId: string, titulo: string) => void
 }
 
 interface EnCurso {
@@ -53,7 +59,6 @@ interface EnCurso {
   proveedor: ProveedorChat
   cancelada: boolean
   permisos: Map<string, (permitir: RespuestaPermiso) => void>
-  reloj: ReturnType<typeof setTimeout> | null
 }
 
 /** El texto que recibe el modelo en cada ejecución: la instrucción del usuario y cómo debe terminar. */
@@ -328,13 +333,8 @@ export class ServicioTareas {
       this.terminar(tarea, ejecucion, 'error', aErrorOrbe(e).mensaje)
       return
     }
-    const actual: EnCurso = { tareaId: tarea.id, ejecucion, proveedor, cancelada: false, permisos: new Map(), reloj: null }
+    const actual: EnCurso = { tareaId: tarea.id, ejecucion, proveedor, cancelada: false, permisos: new Map() }
     this.enCurso = actual
-    actual.reloj = setTimeout(() => {
-      ejecucion.resultado = 'Tardaba demasiado (más de 15 minutos): la he detenido.'
-      this.cancelar(tarea.id)
-    }, DURACION_MAX_MS)
-    actual.reloj.unref?.()
     this.publicar('inicio', `Empiezo: ${tarea.titulo}`, undefined, 'concentrado')
     this.cambio()
 
@@ -344,7 +344,7 @@ export class ServicioTareas {
     try {
       const r = await proveedor.enviar(
         {
-          texto: promptTarea(
+          texto: (this.d.prompt ?? promptTarea)(
             {
               ...tarea,
               instruccion: dinamica ?? tarea.instruccion,
@@ -363,6 +363,7 @@ export class ServicioTareas {
             separar = true
             if (accion.estado === 'en_curso') {
               ejecucion.paso = accion.titulo
+              this.d.alAccion?.(tarea.id, accion.titulo)
               this.cambio()
             }
           },
@@ -383,7 +384,6 @@ export class ServicioTareas {
       const error = aErrorOrbe(e)
       this.terminar(tarea, ejecucion, 'error', `${error.titulo}. ${error.mensaje}`)
     } finally {
-      if (actual.reloj) clearTimeout(actual.reloj)
       for (const resolver of actual.permisos.values()) resolver(false)
       try {
         proveedor.cerrar()

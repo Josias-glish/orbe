@@ -2,6 +2,7 @@ import type { AccionBocadillo, ComentarioCompanero } from './companero'
 import type { EstadoVision, ResultadoOjos } from './vision'
 import type { ConfigIdentidad } from './identidad'
 import type { EstadoCofre, ResultadoCofre } from './cofre'
+import type { TareaSegundoPlano } from './segundo-plano' // v2:memoria
 /** Tipos y canales compartidos entre el proceso principal, el preload y la interfaz. */
 
 export type EstadoOrbe = 'reposo' | 'leyendo' | 'pensando' | 'respondiendo' | 'escuchando' | 'actuando'
@@ -102,7 +103,11 @@ export const CANALES = {
   gmailCancelar: 'gmail:cancelar',
   // Contenido: piezas para Instagram que se preparan en local (nada sale del equipo en esta etapa).
   // Métricas de Instagram (solo lectura).
-  metricasLeer: 'metricas:leer'
+  metricasLeer: 'metricas:leer',
+  // v2:memoria — deshacer el último borrado de la memoria (lo borrado está en `_archivo/`).
+  memoriaRecuperar: 'memoria:recuperar',
+  // v2:memoria — responder al permiso de la tarea en segundo plano desde su propia ventana.
+  segundoPlanoResponder: 'segundo-plano:responder'
 } as const
 
 /** Versión nueva de Orbe: nada, bajando, lista para instalar, o solo aviso (portable o sin huella en GitHub). */
@@ -351,6 +356,8 @@ export interface EstadoMemoria {
   presupuesto: { usados: number; max: number; omitidos: number }
   carpeta: string
   hayConversacion: boolean
+  /** v2:memoria — lo último borrado (está en `_archivo/`): el gestor ofrece recuperarlo. */
+  recuperable?: { id: string; titulo: string }
 }
 
 export interface InformeImportacion {
@@ -771,6 +778,28 @@ export interface ApiOrbe {
 
   /** Métricas de una cuenta. Sin `actualizar`, lo último leído (si lo hay) sin llamar a Instagram. */
   metricasLeer(cuenta: CuentaIg, actualizar: boolean): Promise<ResultadoMetricas>
+
+  // v2:memoria
+  /** Deshace el último borrado de la memoria. */
+  memoriaRecuperar(): Promise<ResultadoMemoria>
+  /** La tarea en segundo plano en curso, o la última (con su permiso pendiente y sus acciones). */
+  segundoPlanoEstado(): Promise<VistaSegundoPlano | null>
+  segundoPlanoIniciar(encargo: string, titulo?: string): Promise<{ ok: true; id: string } | { ok: false; motivo: string }>
+  segundoPlanoDetener(): Promise<void>
+  /** Muestra (true) u oculta (false) la ventana del segundo plano. */
+  segundoPlanoVentana(mostrar: boolean): Promise<void>
+  segundoPlanoResponder(confirmacionId: string, permitir: RespuestaPermiso): Promise<void>
+  alSegundoPlano(cb: (t: VistaSegundoPlano) => void): () => void
+}
+
+/**
+ * v2:memoria — lo que ve la ventana del segundo plano: la tarea del contrato (`TareaSegundoPlano`) más el permiso que
+ * espera (para responderlo allí) y las últimas acciones que hizo.
+ */
+export interface VistaSegundoPlano extends TareaSegundoPlano {
+  permiso?: NonNullable<EjecucionTarea['permiso']>
+  /** Las últimas acciones (herramientas) que lanzó, de la más antigua a la más reciente. */
+  acciones: string[]
 }
 
 // ---------------------------------------------------------------------------------------------

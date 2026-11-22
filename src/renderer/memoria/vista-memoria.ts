@@ -255,6 +255,13 @@ export class VistaMemoria {
 
     // Acciones generales.
     const acciones = el('div', 'memoria-acciones')
+    // Lo borrado va a `_archivo/`: el último se puede recuperar con un clic.
+    if (e.recuperable) {
+      const recuperar = boton('boton-memoria', 'Recuperar lo borrado', () => void window.orbe.memoriaRecuperar().then((r) => this.aplicar(r)))
+      recuperar.id = 'memoria-recuperar'
+      recuperar.title = `Devuelve «${e.recuperable.titulo}» a la memoria`
+      acciones.append(recuperar)
+    }
     acciones.append(
       boton('boton-memoria', 'Importar de Claude', () => void this.importar()),
       boton('boton-memoria', 'Abrir carpeta', () => window.orbe.memoriaCarpeta()),

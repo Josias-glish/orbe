@@ -93,6 +93,12 @@ export function registrarMemoria(ventana: BrowserWindow, servicio: ServicioMemor
     return servicio.resolverPropuesta(id, aceptar)
   })
 
+  // Deshacer el último borrado (lo borrado está en `_archivo/`).
+  ipcMain.handle(CANALES.memoriaRecuperar, (e): ResultadoMemoria => {
+    exigir(e)
+    return servicio.recuperar()
+  })
+
   ipcMain.handle(CANALES.memoriaVaciar, (e): ResultadoMemoria => {
     exigir(e)
     return servicio.vaciar()
