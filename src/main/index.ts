@@ -55,6 +55,9 @@ import { crearHerramientaBuscarMemoria } from './agente/herramientas/buscar-memo
 import { crearHerramientasAprender } from './agente/herramientas/aprender'
 import { AlmacenSkills } from './skills/almacen'
 import { AlmacenAgentes, rutaPluginInstalado } from './agentes/perfiles'
+// v2:skills
+import { homedir } from 'node:os'
+import { crearRegistroCapacidades, indiceCapacidades } from './skills/registro'
 import { asegurarProactivo, ID_LATIDO, leerProactivo } from './tareas/latido'
 import { archivosDe, revisarActivadores, type FuentesActivadores } from './tareas/activadores'
 import { crearHerramientaBuzon } from './agente/herramientas/buzon'
@@ -336,7 +339,20 @@ app.whenReady().then(async () => {
   // archivos siguen siendo la fuente; el índice se rehace de ellos al buscar.
   // Skills propias (Etapa 9): solo su índice viaja en el prompt; el texto se carga con usar_skill.
   const skills = new AlmacenSkills(modoHumo ? join(app.getPath('temp'), 'orbe-humo-skills') : join(datos, 'skills'))
-  const bloquePrompt = (): string | undefined => [memoria.bloquePrompt(), skills.indice()].filter(Boolean).join('\n\n') || undefined
+  // v2:skills · registro de todas las skills y agentes (usuario, Orbe, mi-voz en vivo, ECC). Solo lee texto. En el humo,
+  // sin ECC ni la carpeta de Claude: nada del PC real.
+  const pluginEcc = modoHumo ? null : rutaPluginInstalado('ecc@ecc')
+  const registroCapacidades = crearRegistroCapacidades({
+    skills,
+    carpetaIncluidas: app.isPackaged ? join(process.resourcesPath, 'skills') : join(app.getAppPath(), 'resources', 'skills'),
+    carpetaClaude: modoHumo ? null : join(homedir(), '.claude', 'skills', 'synced'),
+    pluginEcc,
+    agentes: modoHumo ? null : new AlmacenAgentes(join(datos, 'agentes'))
+  })
+  void registroCapacidades.precargar().catch(() => console.warn('[orbe] No he podido leer las skills de ECC al arrancar.'))
+  const conEccTarea = config.agente.ecc && !modoHumo && pluginEcc !== null
+  const bloquePrompt = (): string | undefined =>
+    [memoria.bloquePrompt(), indiceCapacidades(registroCapacidades, { eccTarea: conEccTarea })].filter(Boolean).join('\n\n') || undefined
   // ECC solo para tareas concretas: una sesión aparte del CLI con el plugin, que Atlas abre con ecc_tarea.
   // Investigar a fondo (R1–R3): sesión aparte del CLI con subagentes que buscan y leen; necesita el CLI y la búsqueda web.
   const herramientaInvestigar = (): Herramienta[] => {
@@ -346,7 +362,7 @@ app.whenReady().then(async () => {
   }
   const herramientaEcc = (): Herramienta[] => {
     if (!config.agente.ecc || modoHumo) return []
-    const plugin = rutaPluginInstalado('ecc@ecc')
+    const plugin = pluginEcc // v2:skills
     const rutaCli = resolverRutaCli(config.rutaCli || undefined)
     if (!plugin || !rutaCli) {
       console.warn('[orbe] ORBE_ECC=1, pero falta el plugin ECC o el CLI de Claude: no hay ecc_tarea.')
@@ -360,7 +376,12 @@ app.whenReady().then(async () => {
         carpetaResultados: join(datos, 'ecc'),
         modelo: config.modelo || 'sonnet',
         busquedaCli: config.agente.busquedaMax > 0,
-        auto: modoAutoActivo
+        auto: modoAutoActivo,
+        // v2:skills · si ECC aún se está leyendo (primeros segundos), no se rechaza ningún agente.
+        existeAgente: (n) => {
+          const ecc = registroCapacidades.agentes().filter((a) => a.origen === 'ecc')
+          return ecc.length === 0 || ecc.some((a) => a.id === `ecc:${n}`)
+        }
       })
     ]
   }
@@ -431,7 +452,7 @@ app.whenReady().then(async () => {
     ...instagram,
     crearHerramientaCrecimiento(metricas),
     crearHerramientaBuscarMemoria((c, t) => buscarEnDatos(c, t)),
-    ...crearHerramientasAprender(skills, (texto) => memoria.guardarNota(texto, false, 'Aprendido de una corrección en el chat')),
+    ...crearHerramientasAprender(skills, (texto) => memoria.guardarNota(texto, false, 'Aprendido de una corrección en el chat'), registroCapacidades), // v2:skills
     ...herramientaEcc(),
     ...herramientaInvestigar(),
     ...(modoHumo ? [] : [crearHerramientaPdf([join(datos, 'informes'), join(datos, 'ecc')])]),

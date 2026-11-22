@@ -1,9 +1,15 @@
 import { buscarSensible } from '../../memoria/secretos'
+import type { RegistroCapacidades } from '../../../shared/capacidades'
 import { MAX_SKILL, NOMBRE_SKILL, type AlmacenSkills } from '../../skills/almacen'
+import { crearRegistroCapacidades, IDS_RESERVADOS, MAX_SKILL_ECC } from '../../skills/registro'
 import { definirHerramienta, type Herramienta } from '../tipos'
 import { crearEsquema, crearValidador } from '../validacion'
 
-const camposUsar = { nombre: { tipo: 'texto', descripcion: 'Nombre de la skill, tal como sale en «Skills del usuario».', max: 40 } } as const
+const camposUsar = {
+  nombre: { tipo: 'texto', descripcion: 'Id de la skill, tal como sale en «Skills» o en buscar_skill (p. ej. «mi-voz» o «ecc:rust-patterns»).', max: 80 }
+} as const
+
+const camposBuscar = { texto: { tipo: 'texto', descripcion: 'Qué quieres hacer, en pocas palabras (p. ej. «revisar código Rust»).', max: 300 } } as const
 
 const camposProponer = {
   tipo: { tipo: 'opcion', descripcion: '«recuerdo» para un dato o preferencia; «skill» para una forma de hacer una tarea.', valores: ['recuerdo', 'skill'] },
@@ -14,21 +20,67 @@ const camposProponer = {
 
 type Propuesta = { tipo: 'recuerdo' | 'skill'; nombre?: string; descripcion: string; contenido: string }
 
-export function crearHerramientasAprender(skills: AlmacenSkills, guardarRecuerdo: (texto: string) => { ok: boolean; error?: string }): Herramienta[] {
+/**
+ * `usar_skill`, `proponer_aprendizaje` y `buscar_skill`. Usar y buscar leen del registro de capacidades (skills del
+ * usuario, de Orbe, `mi-voz` y las de ECC); sin registro, solo ven las del usuario.
+ */
+export function crearHerramientasAprender(
+  skills: AlmacenSkills,
+  guardarRecuerdo: (texto: string) => { ok: boolean; error?: string },
+  registro: RegistroCapacidades = crearRegistroCapacidades({ skills })
+): Herramienta[] {
   const usar = definirHerramienta<{ nombre: string }>({
     nombre: 'usar_skill',
-    descripcion: 'Carga las instrucciones de una skill del usuario (la lista está en «Skills del usuario»). Úsala antes de una tarea que encaje con una.',
+    descripcion:
+      'Carga las instrucciones de una skill por su id (las de Orbe y del usuario están en «Skills»; las de ECC, «ecc:…», se encuentran con ' +
+      'buscar_skill). Úsala antes de una tarea que encaje con una.',
     esquema: crearEsquema(camposUsar),
     nivel: 'libre',
     validar: crearValidador<{ nombre: string }>(camposUsar),
+    // Las skills de ECC son largas: el texto entero cabe, con margen para la cabecera.
+    maxResultado: MAX_SKILL_ECC + 2000,
     describir: (e) => `Leyendo la skill ${e.nombre}`,
     async ejecutar(e) {
-      const s = skills.leer(e.nombre.trim().toLowerCase())
-      if (!s) return { texto: `No hay ninguna skill «${e.nombre}». Disponibles: ${skills.listar().map((x) => x.nombre).join(', ') || 'ninguna'}.` }
+      const id = e.nombre.trim().toLowerCase()
+      const cuerpo = registro.leerSkill(id)
+      if (cuerpo === null) {
+        const propias = registro.skills().filter((s) => s.origen !== 'ecc').map((s) => s.id)
+        return { texto: `No hay ninguna skill «${e.nombre}». Disponibles: ${propias.join(', ') || 'ninguna'}. Para las de ECC, usa buscar_skill.` }
+      }
+      const descripcion = registro.skills().find((s) => s.id === id)?.descripcion ?? ''
+      // Solo las del usuario se pueden mejorar con proponer_aprendizaje; las de ECC, Orbe y Claude no son suyas aquí.
+      const delUsuario = registro.skills().some((s) => s.id === id && s.origen === 'usuario')
       return {
         texto:
-          `Skill «${s.nombre}» (${s.descripcion}):\n\n${s.cuerpo}\n\n` +
-          'Al terminar, si viste algo que la haría mejor, propónselo al usuario con proponer_aprendizaje (misma skill, texto completo mejorado).'
+          `Skill «${id}»${descripcion ? ` (${descripcion})` : ''}:\n\n${cuerpo}` +
+          (delUsuario
+            ? '\n\nAl terminar, si viste algo que la haría mejor, propónselo al usuario con proponer_aprendizaje (misma skill, texto completo mejorado).'
+            : '')
+      }
+    }
+  })
+
+  const buscar = definirHerramienta<{ texto: string }>({
+    nombre: 'buscar_skill',
+    descripcion:
+      'Busca entre todas las skills y agentes (incluidos los cientos de ECC) los más afines a una tarea. Devuelve id y descripción; ' +
+      'luego carga la skill con usar_skill o pasa el agente a ecc_tarea.',
+    esquema: crearEsquema(camposBuscar),
+    nivel: 'libre',
+    validar: crearValidador<{ texto: string }>(camposBuscar),
+    describir: (e) => `Buscando skills para: ${e.texto.slice(0, 60)}`,
+    async ejecutar(e) {
+      const c = registro.candidatos(e.texto, 8)
+      if (c.skills.length === 0 && c.agentes.length === 0) return { texto: `No encuentro skills ni agentes para «${e.texto}». Prueba con otras palabras.` }
+      return {
+        texto: [
+          c.skills.length ? 'Skills (cárgalas con usar_skill):' : '',
+          ...c.skills.map((s) => `- ${s.id}: ${s.descripcion}`),
+          c.agentes.length ? 'Agentes:' : '',
+          ...c.agentes.map((a) => `- ${a.id}: ${a.descripcion}`)
+        ]
+          .filter(Boolean)
+          .join('\n')
       }
     }
   })
@@ -47,6 +99,8 @@ export function crearHerramientasAprender(skills: AlmacenSkills, guardarRecuerdo
       if (sensible) return { texto: `No se propone: parece contener ${sensible}, y eso no se guarda.` }
       const nombre = e.nombre?.trim().toLowerCase()
       if (e.tipo === 'skill' && (!nombre || !NOMBRE_SKILL.test(nombre))) return { texto: 'Falta un nombre válido para la skill (minúsculas, números y guiones).' }
+      // mi-voz viene de Claude y asesoria-escritura de Orbe: una skill del usuario con ese nombre no se crea.
+      if (e.tipo === 'skill' && IDS_RESERVADOS.has(nombre!)) return { texto: `«${nombre}» es una skill fija de Orbe: elige otro nombre.` }
       const existe = e.tipo === 'skill' && skills.leer(nombre!) !== null
       // Siempre se pregunta, también en modo auto: aprender es decisión del usuario.
       const ok = await ctx.preguntar({
@@ -65,5 +119,5 @@ export function crearHerramientasAprender(skills: AlmacenSkills, guardarRecuerdo
     }
   })
 
-  return [usar, proponer]
+  return [usar, proponer, buscar]
 }

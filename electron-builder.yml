@@ -21,6 +21,9 @@ extraResources:
   # Fondos del chat incluidos en la instalación (si existe resources/fondos; ver «npm run fondos»).
   - from: resources/fondos
     to: fondos
+  # v2:skills · skills incluidas en Orbe (solo texto: asesoria-escritura…). mi-voz NO va aquí: es personal del usuario.
+  - from: resources/skills
+    to: skills
 
 # Varias formas de tenerlo en Windows (todas x64):
 #   - Orbe-Setup-<versión>.exe     instalador clásico: eliges carpeta, accesos directos y desinstalador.

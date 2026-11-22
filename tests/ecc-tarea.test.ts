@@ -48,6 +48,45 @@ describe('ecc_tarea', () => {
     delete process.env['CLAUDE_CODE_PLUGIN_DIRS']
   })
 
+  it('con agente: lo indica a la sesión (con o sin «ecc:»), rechaza los que no existen y no tiene tiempo máximo', async () => {
+    const { lanzar, llamadas } = cliFalso(JSON.stringify({ result: 'Revisión hecha', is_error: false }))
+    const h = crearHerramientaEcc({
+      rutaCli: 'claude', plugin: 'C:/ecc', cwd: tmpdir(), carpetaResultados: join(tmpdir(), 'orbe-ecc-res'), modelo: 'sonnet', busquedaCli: false,
+      auto: () => true, lanzar, existeAgente: (n) => n === 'rust-reviewer'
+    })
+    expect(h.validar({ tarea: 'revisa', agente: 'ecc:rust-reviewer' }).ok).toBe(true)
+    const r = await h.ejecutar({ tarea: 'revisa este código', agente: 'ecc:rust-reviewer' }, ctx(true))
+    expect(r.texto.startsWith('Revisión hecha')).toBe(true)
+    expect(llamadas[0]!.entrada).toContain('subagent_type «ecc:rust-reviewer»')
+    expect(llamadas[0]!.entrada.endsWith('revisa este código')).toBe(true)
+    await h.ejecutar({ tarea: 'otra', agente: 'rust-reviewer' }, ctx(true))
+    expect(llamadas[1]!.entrada).toContain('«ecc:rust-reviewer»')
+    for (const agente of ['ecc:no-existe', '../fuera']) {
+      expect((await h.ejecutar({ tarea: 'x', agente }, ctx(true))).texto).toMatch(/No hay ningún agente/)
+    }
+    expect(llamadas).toHaveLength(2)
+    await h.ejecutar({ tarea: 'sin agente' }, ctx(true))
+    expect(llamadas[2]!.entrada).toBe('sin agente')
+  })
+
+  it('sin tiempo máximo, Detener (la señal) sigue cortando la sesión', async () => {
+    const control = new AbortController()
+    let matado = false
+    const lanzar = (() => {
+      const hijo = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        kill: () => ((matado = true), setImmediate(() => hijo.emit('close', null)), true)
+      })
+      return hijo
+    }) as never
+    const h = crearHerramientaEcc({ rutaCli: 'claude', plugin: 'C:/ecc', cwd: tmpdir(), carpetaResultados: join(tmpdir(), 'orbe-ecc-res'), modelo: 'sonnet', busquedaCli: false, auto: () => true, lanzar })
+    const promesa = h.ejecutar({ tarea: 'larga' }, { ...ctx(true), senal: control.signal })
+    setTimeout(() => control.abort(), 20)
+    await expect(promesa).rejects.toThrow(/legible/)
+    expect(matado).toBe(true)
+  })
+
   it('en modo auto no pregunta, y un error del CLI se nota', async () => {
     const { lanzar } = cliFalso(JSON.stringify({ result: 'límite alcanzado', is_error: true }))
     const h = crearHerramientaEcc({ rutaCli: 'claude', plugin: 'C:/ecc', cwd: tmpdir(), carpetaResultados: join(tmpdir(), 'orbe-ecc-res'), modelo: 'sonnet', busquedaCli: false, auto: () => true, lanzar })
