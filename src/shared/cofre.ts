@@ -1,3 +1,5 @@
+import type { EstadoSecretoVisible, GuiaConector, IdConector, VisibilidadConector } from './conectores'
+
 /**
  * Los secretos que Orbe sabe guardar en el cofre cifrado. Es una lista cerrada: la interfaz solo puede escribir en
  * estas claves (nunca en una clave inventada) y no hay ningún canal para leer un valor de vuelta.
@@ -88,3 +90,36 @@ export interface EstadoCofre {
 }
 
 export type ResultadoCofre = { ok: true; estado: EstadoCofre } | { ok: false; error: string; estado: EstadoCofre }
+
+// --- Ajustes → Conectores (borrador v2, D15–D17) ---------------------------------------------------------------
+
+/** Un secreto tal como lo ve la interfaz: su ficha y, como mucho, `••••1234` calculado en el proceso principal. */
+export interface SecretoVista extends EstadoSecretoVisible {
+  nombre: string
+  ayuda: string
+  manual: boolean
+}
+
+/** Una fila de Ajustes → Conectores (`[data-conector="<id>"]`). Sin valores. */
+export interface ConectorVista {
+  id: IdConector
+  nombre: string
+  descripcion: string
+  visibilidad: VisibilidadConector
+  guia: GuiaConector
+  configurado: boolean
+  secretos: SecretoVista[]
+}
+
+export interface VistaConectores {
+  disponible: boolean
+  error?: string
+  /** El interruptor «Modo desarrollador» (`ajustes.json` `desarrollador`). */
+  desarrollador: boolean
+  /** Solo los visibles: sin modo desarrollador, Instagram/Meta y Supabase ni siquiera llegan a la interfaz. */
+  conectores: ConectorVista[]
+  /** La clave de visión ya no es un conector: se enseña en el apartado de Visión. */
+  vision: SecretoVista
+}
+
+export type ResultadoGuia = { ok: true; url: string; pasos: string[]; abierta: boolean } | { ok: false; error: string }

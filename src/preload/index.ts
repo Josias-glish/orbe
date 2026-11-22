@@ -120,6 +120,10 @@ const api: ApiOrbe = {
   cofreBorrar: (clave) => ipcRenderer.invoke(CANALES.cofreBorrar, clave),
   gmailConectar: () => ipcRenderer.invoke(CANALES.gmailConectar),
   gmailCancelar: () => ipcRenderer.send(CANALES.gmailCancelar),
+  // v2:conectores
+  conectoresVista: () => ipcRenderer.invoke(CANALES.conectoresVista),
+  conectoresDesarrollador: (activo) => ipcRenderer.invoke(CANALES.conectoresDesarrollador, activo),
+  conectorGuia: (id) => ipcRenderer.invoke(CANALES.conectoresGuia, id),
 
   metricasLeer: (cuenta, actualizar) => ipcRenderer.invoke(CANALES.metricasLeer, cuenta, actualizar),
 

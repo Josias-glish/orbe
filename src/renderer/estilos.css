@@ -2967,3 +2967,38 @@ select.memoria-campo option {
     transition: none;
   }
 }
+
+/* === v2:conectores === */
+.conector-fila {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--linea);
+}
+.conector-nombre {
+  font-size: 13px;
+}
+.conector-desarrollador {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.conector-pasos {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.conector-estado {
+  font-size: 11px;
+  color: var(--texto-suave);
+}
+.conector-estado.configurado {
+  color: var(--cian);
+}

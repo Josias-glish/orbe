@@ -3,6 +3,8 @@ import type { EstadoVision, ResultadoOjos } from './vision'
 import type { ConfigIdentidad } from './identidad'
 import type { EstadoCofre, ResultadoCofre } from './cofre'
 import type { TareaSegundoPlano } from './segundo-plano' // v2:memoria
+// v2:conectores
+import type { ResultadoGuia, VistaConectores } from './cofre'
 /** Tipos y canales compartidos entre el proceso principal, el preload y la interfaz. */
 
 export type EstadoOrbe = 'reposo' | 'leyendo' | 'pensando' | 'respondiendo' | 'escuchando' | 'actuando'
@@ -101,6 +103,10 @@ export const CANALES = {
   // Gmail: abre el navegador para dar permiso; el permiso va del proceso principal al cofre, nunca a la interfaz.
   gmailConectar: 'gmail:conectar',
   gmailCancelar: 'gmail:cancelar',
+  // v2:conectores — Ajustes → Conectores: vista sin valores (como mucho ••••1234), interruptor y guía.
+  conectoresVista: 'conectores:vista',
+  conectoresDesarrollador: 'conectores:desarrollador',
+  conectoresGuia: 'conectores:guia',
   // Contenido: piezas para Instagram que se preparan en local (nada sale del equipo en esta etapa).
   // Métricas de Instagram (solo lectura).
   metricasLeer: 'metricas:leer',
@@ -775,6 +781,13 @@ export interface ApiOrbe {
   gmailConectar(): Promise<ResultadoCofre>
   /** Deja de esperar al navegador (la conexión en curso termina con «Conexión cancelada»). */
   gmailCancelar(): void
+  // v2:conectores
+  /** Los conectores visibles y sus secretos enmascarados en el proceso principal (nunca el valor). */
+  conectoresVista(): Promise<VistaConectores>
+  /** El interruptor «Modo desarrollador» (`ajustes.json` `desarrollador`). No borra ni desconecta nada. */
+  conectoresDesarrollador(activo: boolean): Promise<VistaConectores>
+  /** «Cómo configurarlo»: abre el enlace oficial del catálogo y devuelve los pasos. */
+  conectorGuia(id: string): Promise<ResultadoGuia>
 
   /** Métricas de una cuenta. Sin `actualizar`, lo último leído (si lo hay) sin llamar a Instagram. */
   metricasLeer(cuenta: CuentaIg, actualizar: boolean): Promise<ResultadoMetricas>

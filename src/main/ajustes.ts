@@ -12,6 +12,9 @@ export interface Ajustes {
   esfuerzo?: NivelEsfuerzo
   /** El interruptor «Modo auto» del chat: el agente solo pide permiso para lo de seguridad. */
   auto?: boolean
+  // v2:conectores
+  /** El interruptor «Modo desarrollador» de Ajustes → Conectores: muestra Instagram/Meta y Supabase. Apagado por defecto. */
+  desarrollador?: boolean
 }
 
 const ruta = (): string => join(app.getPath('userData'), 'ajustes.json')
