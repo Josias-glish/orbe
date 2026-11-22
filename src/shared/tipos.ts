@@ -771,7 +771,43 @@ export interface ApiOrbe {
 
   /** Métricas de una cuenta. Sin `actualizar`, lo último leído (si lo hay) sin llamar a Instagram. */
   metricasLeer(cuenta: CuentaIg, actualizar: boolean): Promise<ResultadoMetricas>
+
+  // v2:chrome — Ajustes → Conectores → Chrome (emparejar la extensión). El token nunca pasa por la interfaz.
+  chromeEstado(): Promise<EstadoChromeVista>
+  /** Un código de 6 cifras de un solo uso (caduca a los 5 min) para escribirlo en la extensión. */
+  chromeEmparejar(): Promise<CodigoChromeVista>
+  chromeOlvidar(): Promise<EstadoChromeVista>
+  /** Abre en el Explorador la carpeta `extension-chrome` (la que se carga en chrome://extensions). */
+  chromeCarpeta(): void
+  // fin v2:chrome
 }
+
+// v2:chrome
+export const CANALES_CHROME = {
+  estado: 'chrome:estado',
+  emparejar: 'chrome:emparejar',
+  olvidar: 'chrome:olvidar',
+  carpeta: 'chrome:carpeta'
+} as const
+
+export interface EstadoChromeVista {
+  /** El puente escucha en 127.0.0.1 (no lo hace en la prueba de humo o si el puerto está ocupado). */
+  activo: boolean
+  emparejada: boolean
+  conectada: boolean
+  puerto: number
+  /** La carpeta que se carga en chrome://extensions → «Cargar descomprimida». */
+  carpeta: string
+  /** El id que Chrome debe mostrar para la extensión (sale de la clave del manifest). */
+  idExtension: string
+}
+
+export interface CodigoChromeVista {
+  codigo: string
+  /** Fecha en ms en que deja de valer. */
+  caduca: number
+}
+// fin v2:chrome
 
 // ---------------------------------------------------------------------------------------------
 // Métricas

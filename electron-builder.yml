@@ -21,6 +21,10 @@ extraResources:
   # Fondos del chat incluidos en la instalación (si existe resources/fondos; ver «npm run fondos»).
   - from: resources/fondos
     to: fondos
+  # v2:chrome — la extensión de Chrome sin empaquetar (chrome://extensions → «Cargar descomprimida»).
+  - from: extension-chrome
+    to: extension-chrome
+  # fin v2:chrome
 
 # Varias formas de tenerlo en Windows (todas x64):
 #   - Orbe-Setup-<versión>.exe     instalador clásico: eliges carpeta, accesos directos y desinstalador.

@@ -5,6 +5,7 @@ import { SECRETOS, type DefinicionSecreto, type EstadoCofre, type ResultadoCofre
 import { detallePantalla, type EstadoVision } from '../../shared/vision'
 import { crearIcono } from '../chat/contexto-ui'
 import { SO } from '../sistema'
+import { crearSeccionChrome } from './chrome-ui' // v2:chrome
 
 type Proveedor = 'cli' | 'api' | 'openai'
 
@@ -684,7 +685,7 @@ export class VistaAjustes {
       this.seccion('Dictado (micrófono)', ...secDictado),
       this.seccion('Voz neuronal (leer en voz alta)', ...secVoz),
       this.seccion('Identidad', ...secIdentidad),
-      this.seccion('Conectores · cofre cifrado', ...this.seccionConectores()),
+      this.seccion('Conectores · cofre cifrado', ...this.seccionConectores(), crearSeccionChrome() /* v2:chrome */),
       this.seccion('Visión · ojos del Compañero', ...this.seccionVision())
     ]
     secciones[GRUPO_CONECTORES]!.classList.add('ajustes-conectores')

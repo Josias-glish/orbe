@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>Orbe</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <h1>Orbe para Chrome</h1>
+    <p id="estado" class="estado" role="status">Comprobando…</p>
+    <form id="emparejar" hidden>
+      <label for="codigo">Código de Orbe (Ajustes → Conectores → Chrome → «Emparejar»)</label>
+      <div class="fila">
+        <input id="codigo" inputmode="numeric" autocomplete="off" maxlength="6" pattern="\d{6}" placeholder="000000" required />
+        <button type="submit">Emparejar</button>
+      </div>
+    </form>
+    <p id="error" class="error" role="alert"></p>
+    <button id="olvidar" type="button" class="secundario" hidden>Olvidar emparejamiento</button>
+    <p class="nota">Solo habla con Orbe en este equipo (127.0.0.1). Nunca lee ni toca Meta, cuentas de Google, bancos ni campos de contraseña o pago.</p>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

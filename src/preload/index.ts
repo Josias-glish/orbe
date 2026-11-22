@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   CANALES,
+  CANALES_CHROME, // v2:chrome
   type ApiOrbe,
   type BocadilloCompanero,
   type EstadoActualizacion,
@@ -118,7 +119,14 @@ const api: ApiOrbe = {
   gmailConectar: () => ipcRenderer.invoke(CANALES.gmailConectar),
   gmailCancelar: () => ipcRenderer.send(CANALES.gmailCancelar),
 
-  metricasLeer: (cuenta, actualizar) => ipcRenderer.invoke(CANALES.metricasLeer, cuenta, actualizar)
+  metricasLeer: (cuenta, actualizar) => ipcRenderer.invoke(CANALES.metricasLeer, cuenta, actualizar),
+
+  // v2:chrome
+  chromeEstado: () => ipcRenderer.invoke(CANALES_CHROME.estado),
+  chromeEmparejar: () => ipcRenderer.invoke(CANALES_CHROME.emparejar),
+  chromeOlvidar: () => ipcRenderer.invoke(CANALES_CHROME.olvidar),
+  chromeCarpeta: () => ipcRenderer.send(CANALES_CHROME.carpeta)
+  // fin v2:chrome
 }
 
 contextBridge.exposeInMainWorld('orbe', api)
