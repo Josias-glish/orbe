@@ -310,6 +310,34 @@ de sesión) con «Abrir al iniciar sesión» desactivado.
 Sin hacer del documento: preguntar «¿qué estás viendo?» si no hay título, la lista `bloqueadas` editable desde Ajustes y
 el grupo Ajustes → Compañero (se configura en el .env).
 
+**Borrador v2** (rama `borrador/orbe-v2`, worktree `../orbe-borrador`, sale de la 1.27.2; contratos y reparto en
+`docs/borrador-v2/CONTRATOS.md`; sin fusionar con main hasta que el usuario lo apruebe):
+- **Router** (`main/router/`): cada mensaje pasa por Haiku (`pedirHaiku`, CLI, 10 s) con ~12 candidatos de
+  `RegistroCapacidades.candidatos`; si falla o no hay CLI, `decidirPorReglas`. Devuelve `DecisionRouter` (6 modos de
+  `shared/modos.ts`, skill, agente, delegar, segundoPlano). `ServicioChat` (4.º parámetro `OpcionesCerebro`) escribe
+  `lineaRegistroRouter` en consola y `<userData>/router.log`, manda `CANAL_MODO_TURNO` (etiqueta `.etiqueta-modo`),
+  responde sin el modelo principal si `delegar:false` y antepone el modo como `<nota_de_la_app>` (`TurnoEntrada.modo`).
+  Modelo principal `sonnet` con esfuerzo `high`. Sin topes de pasos ni duración (`ORBE_AGENTE_PASOS` lo reactiva).
+- **Inventario** (`main/inventario.ts`): `<userData>/inventario.json` en cada arranque y otra vez tras la precarga de ECC;
+  herramienta `inventario_orbe`; «¿qué puedes hacer?» lo contesta el router desde aquí.
+- **Skills y agentes** (`main/skills/registro.ts`): `crearRegistroCapacidades` junta las de Orbe, las de
+  `~/.claude/skills`, `resources/skills` (`asesoria-escritura`) y el plugin ECC (`ORBE_ECC` activo por defecto).
+  `mi-voz` se lee en vivo de `~/.claude/skills/synced` (copia en `<datos>/skills/mi-voz`, nunca en el repo).
+- **Memoria editable**: `memoria_listar|agregar|modificar|borrar|recuperar`; borrar siempre pregunta y archiva en `_archivo/`.
+- **Segundo plano** (`main/segundo-plano/`): una tarea a la vez en su ventana («Orbe · segundo plano»), notificación +
+  globo; `segundo_plano_iniciar` y el router (`iniciarSegundoPlano`). Chip `#segundo-plano-boton` en la cabecera.
+- **Chrome** (`extension-chrome/` MV3, id fijo; `main/chrome/`): puente en `127.0.0.1:47822` (HTTP + WebSocket propio),
+  emparejado por código de 6 cifras, `chrome_*` sin pedir permiso salvo `DOMINIOS_BLOQUEADOS_CHROME` (siempre rechazados).
+  «Preguntar a Orbe sobre esto» → `mensajeDePregunta` (página envuelta como dato) → `CANALES_CHROME.pregunta` → panel.
+- **Conectores** (`main/conectores/catalogo.ts`): visibles Composio y Gmail; Instagram y Supabase solo con
+  `#modo-desarrollador` (`ajustes.json` `desarrollador`); visión fuera de Conectores; secretos enmascarados `••••1234`
+  calculados en main; `guia_conector` abre la página y da los pasos; tachado de secretos en lo que devuelven.
+- **Interfaz**: oscuro siempre (`data-tema="oscuro"`, AA), el modelo solo en `#ajustes-modelo`, fuera «Expresiones»;
+  «Cargar tu diseño 3D» (`main/personaje.ts`, .glb/.gltf ≤ 40 MB a `<userData>/personaje/`). Arrastre: el tamaño sale
+  siempre del fijado (`rectArrastre`), nunca de `getBounds` (al 150 % crecía); mantener pulsado solo arrastra.
+- **QA**: `npm run humo` incluye E2E 1–11 (`informe.e2e`); `tests/e2e/`; reales en `scripts/e2e/` y `router-real`.
+- Rust (Tauri 2): etapa aparte, sin empezar.
+
 El plan vigente es el de `docs/investigacion/PROMPT-CONSTRUCCION.md` (Etapas 5–17; la web solo cuando el usuario diga
 «web»): 6 núcleo agéntico · 7 Google ampliado · 8 control del PC · 9 datos y memoria · 10 subagentes del CLI ·
 11 proactividad · 12 investigación profunda · 13 visión · 14 compañero local · 15 navegador · 16 Orbe para otras
