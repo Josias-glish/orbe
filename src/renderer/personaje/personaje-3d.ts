@@ -122,8 +122,8 @@ export class Personaje3D implements Avatar {
     this.escena.add(this.pivote)
 
     this.escucharGestos()
-    new ResizeObserver(() => this.ajustarTamano()).observe(contenedor)
-    document.addEventListener('visibilitychange', () => this.fijarVisible(!document.hidden))
+    this.observador.observe(contenedor)
+    document.addEventListener('visibilitychange', this.alCambiarVisibilidad)
   }
 
   /** Carga el modelo; si falla (sin WebGL, GLB dañado…), rechaza y la interfaz usa el personaje dibujado. */
@@ -235,6 +235,9 @@ export class Personaje3D implements Avatar {
     this.camara.lookAt(0, centroY, 0)
   }
 
+  private readonly observador = new ResizeObserver(() => this.ajustarTamano())
+  private readonly alCambiarVisibilidad = (): void => this.fijarVisible(!document.hidden)
+
   private ajustarTamano(): void {
     const r = this.contenedor.getBoundingClientRect()
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
@@ -312,6 +315,10 @@ export class Personaje3D implements Avatar {
 
   /** Libera la GPU (al cambiar de figura o si falla la carga). */
   destruir(): void {
+    // Al cambiar de diseño 3D sin reiniciar, la figura vieja no debe volver a dibujarse (visibilidad, tamaño).
+    this.visible = false
+    this.observador.disconnect()
+    document.removeEventListener('visibilitychange', this.alCambiarVisibilidad)
     this.detener()
     this.escena.traverse((o) => {
       const m = o as Mesh

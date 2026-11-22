@@ -17,6 +17,7 @@ import {
   type VistaSegundoPlano // v2:memoria
 } from '../shared/tipos'
 import { CANALES_SEGUNDO_PLANO } from '../shared/segundo-plano' // v2:memoria
+import { CANAL_MODO_TURNO, type AvisoModo } from '../shared/modos' // v2:interfaz
 
 /** Suscripción a un canal que devuelve la función para cancelarla. */
 function suscribir<T>(canal: string, cb: (valor: T) => void): () => void {
@@ -139,8 +140,13 @@ const api: ApiOrbe = {
   chromeEstado: () => ipcRenderer.invoke(CANALES_CHROME.estado),
   chromeEmparejar: () => ipcRenderer.invoke(CANALES_CHROME.emparejar),
   chromeOlvidar: () => ipcRenderer.invoke(CANALES_CHROME.olvidar),
-  chromeCarpeta: () => ipcRenderer.send(CANALES_CHROME.carpeta)
+  chromeCarpeta: () => ipcRenderer.send(CANALES_CHROME.carpeta),
   // fin v2:chrome
+  // v2:interfaz
+  disenoEstado: () => ipcRenderer.invoke(CANALES.disenoEstado),
+  disenoCargar: () => ipcRenderer.invoke(CANALES.disenoCargar),
+  disenoQuitar: () => ipcRenderer.invoke(CANALES.disenoQuitar),
+  alModo: (cb) => suscribir<AvisoModo>(CANAL_MODO_TURNO, cb)
 }
 
 contextBridge.exposeInMainWorld('orbe', api)

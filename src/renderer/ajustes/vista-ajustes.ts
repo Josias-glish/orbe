@@ -1,6 +1,7 @@
 import { esIdIdentidad, perfilDe, type ConfigIdentidad } from '../../shared/identidad'
 import { DISENOS } from '../../shared/disenos'
-import type { Apariencia, ClaveNueva, ConfigVista, PeticionConfig } from '../../shared/tipos'
+import type { Apariencia, ClaveNueva, ConfigVista, InfoChat, PeticionConfig } from '../../shared/tipos'
+import { SECRETOS, type DefinicionSecreto, type EstadoCofre, type ResultadoCofre } from '../../shared/cofre'
 // v2:conectores — la sección Conectores vive en conectores-ui.ts
 import { SeccionConectores } from './conectores-ui'
 import { detallePantalla, type EstadoVision } from '../../shared/vision'
@@ -77,7 +78,6 @@ interface Borrador {
   dictado: { url: string; modelo: string; idioma: string; clave: ClaveNueva }
   voz: { url: string; modelo: string; voz: string; clave: ClaveNueva }
   apariencia: Apariencia
-  diseno: string
   riveArchivo: string
   eventos: boolean
   identidad: ConfigIdentidad
@@ -110,6 +110,12 @@ export class VistaAjustes {
   private vision: EstadoVision | null = null
   private visionPrueba: { texto: string; error: boolean } | null = null
   private visionOcupada = false
+  /** v2:interfaz — el modelo que responde (antes en la cabecera del chat; ahora solo aquí, en #ajustes-modelo). */
+  private info: InfoChat | null = null
+  /** v2:interfaz — «Cargar tu diseño 3D»: si hay uno propio en uso y el último resultado. */
+  private disenoPropio = false
+  private disenoMensaje: { texto: string; error: boolean } | null = null
+  private disenoOcupado = false
 
   constructor(
     private readonly raiz: HTMLElement,
@@ -129,6 +135,9 @@ export class VistaAjustes {
     this.visionPrueba = null
     this.vision = await window.orbe.visionEstado().catch(() => null)
     await this.conectores.cargar() // v2:conectores
+    this.info = await window.orbe.chatInfo().catch(() => null)
+    this.disenoPropio = (await window.orbe.disenoEstado().catch(() => null))?.propio ?? false
+    this.disenoMensaje = null
     try {
       this.vista = await window.orbe.configLeer()
       const v = this.vista
@@ -141,7 +150,6 @@ export class VistaAjustes {
         dictado: { url: v.dictado.url, modelo: v.dictado.modelo, idioma: v.dictado.idioma, clave: undefined },
         voz: { url: v.voz.url, modelo: v.voz.modelo, voz: v.voz.voz, clave: undefined },
         apariencia: v.apariencia,
-        diseno: v.diseno,
         riveArchivo: v.riveArchivo,
         eventos: v.eventos,
         identidad: { ...v.identidad }
@@ -371,6 +379,13 @@ export class VistaAjustes {
       'Quién responde'
     )
     const responde: (HTMLElement | null)[] = [this.campo('Quién responde', proveedor)]
+    if (this.info) {
+      // El nombre del modelo solo se ve aquí (decisión del usuario): la cabecera del chat ya no lo lleva.
+      const via = { cli: 'el CLI de Claude', api: 'la API de Anthropic', openai: 'una API compatible con OpenAI' }[this.info.proveedor]
+      const enUso = el('p', 'memoria-nota', `Modelo en uso: ${this.info.modeloLegible} (${this.info.modelo}), mediante ${via}.`)
+      enUso.id = 'ajustes-modelo'
+      responde.push(enUso)
+    }
     if (b.proveedor === 'cli') {
       responde.push(this.campo('Modelo', this.texto(b.modelo, (x) => (b.modelo = x), MODELO_CLAUDE, 'Modelo'), 'Usa tu plan de Claude: hace falta tener el CLI instalado y la sesión iniciada.'))
     } else if (b.proveedor === 'api') {
@@ -464,16 +479,7 @@ export class VistaAjustes {
       },
       'Figura de la esquina'
     )
-    const secPersonaje: (HTMLElement | null)[] = [this.campo('Figura', apariencia)]
-    if (b.apariencia === 'personaje') {
-      const diseno = this.selector(
-        DISENOS.map((d, i) => ({ id: d.id, nombre: `${i + 1}. ${d.nombre}` })),
-        b.diseno,
-        (nuevo) => (b.diseno = nuevo),
-        'Diseño del personaje'
-      )
-      secPersonaje.push(this.campo('Diseño', diseno, 'Las 20 expresiones funcionan con todos.'))
-    }
+    const secPersonaje: (HTMLElement | null)[] = [this.campo('Figura', apariencia), ...this.campoDiseno3d(b)]
     if (b.apariencia === 'rive') {
       const fila = el('div', 'ajuste-clave')
       const ruta = this.texto(b.riveArchivo, (x) => (b.riveArchivo = x), 'C:\\ruta\\personaje.riv', 'Archivo .riv')
@@ -490,11 +496,7 @@ export class VistaAjustes {
       fila.append(ruta, elegir)
       secPersonaje.push(
         this.campo('Archivo .riv', fila),
-        el(
-          'p',
-          'memoria-nota',
-          'Hecho en rive.app. Orbe mueve estas entradas de su máquina de estados: expresion (0–19), estado (0–5), mirarX y mirarY (-100…100), pulso y tocar (disparadores) y hablando (reservada para la voz). Si el archivo falla, se usa el personaje de siempre.'
-        )
+        el('p', 'memoria-nota', 'Hecho en rive.app. Si el archivo falla, se usa el personaje de siempre.')
       )
     }
     const eventos = el('label', 'memoria-opcion')
@@ -635,6 +637,72 @@ export class VistaAjustes {
     cuerpo.scrollTop = desplazamiento
   }
 
+  /**
+   * v2:interfaz — «Cargar tu diseño 3D»: el diálogo del sistema (.glb/.gltf); el proceso principal lo valida y lo copia
+   * a la carpeta de datos. Con la figura 3D puesta se cambia al momento; si no, se elige la figura 3D y se guarda.
+   */
+  private campoDiseno3d(b: Borrador): HTMLElement[] {
+    const fila = el('div', 'ajuste-clave')
+    const cargar = el('button', 'boton-memoria primario', this.disenoOcupado ? 'Abriendo…' : 'Cargar tu diseño 3D…')
+    cargar.type = 'button'
+    cargar.id = 'cargar-diseno-3d'
+    cargar.disabled = this.disenoOcupado
+    cargar.addEventListener('click', () => void this.cargarDiseno(b))
+    fila.append(cargar)
+    if (this.disenoPropio) {
+      const conejo = el('button', 'boton-memoria', 'Volver al conejo')
+      conejo.type = 'button'
+      conejo.id = 'volver-conejo'
+      conejo.disabled = this.disenoOcupado
+      conejo.addEventListener('click', () => {
+        void window.orbe.disenoQuitar().then(() => this.alCambiarDiseno(false, 'Vuelve el conejo.', b))
+      })
+      fila.append(conejo)
+    }
+    const hijos = [
+      this.campo(
+        'Tu diseño 3D',
+        fila,
+        `${this.disenoPropio ? 'Ahora se ve tu diseño.' : 'Ahora se ve el conejo.'} Un archivo .glb o .gltf de hasta 40 MB; se copia a la carpeta de datos de Orbe. Si no se puede cargar, vuelve el conejo.`
+      )
+    ]
+    if (this.disenoMensaje) hijos.push(el('p', this.disenoMensaje.error ? 'memoria-error' : 'memoria-nota', this.disenoMensaje.texto))
+    return hijos
+  }
+
+  private async cargarDiseno(b: Borrador): Promise<void> {
+    if (this.disenoOcupado) return
+    this.disenoOcupado = true
+    this.pintar()
+    try {
+      const r = await window.orbe.disenoCargar()
+      this.disenoOcupado = false
+      if (!r) return this.pintar() // diálogo cancelado
+      if (!r.ok) {
+        this.disenoMensaje = { texto: r.error, error: true }
+        return this.pintar()
+      }
+      this.alCambiarDiseno(true, 'Diseño cargado.', b)
+    } catch {
+      this.disenoOcupado = false
+      this.disenoMensaje = { texto: 'No he podido cargar el diseño.', error: true }
+      this.pintar()
+    }
+  }
+
+  private alCambiarDiseno(propio: boolean, texto: string, b: Borrador): void {
+    this.disenoPropio = propio
+    if (this.vista?.apariencia === '3d') {
+      window.dispatchEvent(new CustomEvent('orbe:figura'))
+      this.disenoMensaje = { texto, error: false }
+    } else {
+      // Otra figura en uso: el diseño se ve con la figura 3D, que necesita guardar y reiniciar.
+      b.apariencia = '3d'
+      this.disenoMensaje = { texto: `${texto} Pulsa «Guardar y reiniciar Orbe» para verlo.`, error: false }
+    }
+    this.pintar()
+  }
+
   private async guardar(): Promise<void> {
     const b = this.borrador
     if (!b || this.guardando) return
@@ -647,7 +715,6 @@ export class VistaAjustes {
       dictado: { ...b.dictado },
       voz: { ...b.voz },
       apariencia: b.apariencia,
-      diseno: b.diseno,
       riveArchivo: b.riveArchivo,
       eventos: b.eventos,
       identidad: { ...b.identidad }

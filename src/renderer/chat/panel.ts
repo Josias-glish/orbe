@@ -11,6 +11,7 @@ import type {
   ResultadoEnvio,
   EstadoActualizacion
 } from '../../shared/tipos'
+import type { TareaSegundoPlano } from '../../shared/segundo-plano' // v2:interfaz
 import { esPreguntaVisual } from '../../shared/visual'
 import { buscarProtocolo, frases, parteDeSituacion, perfilDe, pideParte, pideProtocolo, type PerfilIdentidad } from '../../shared/identidad'
 import { datosDelParte } from '../identidad/parte'
@@ -259,6 +260,23 @@ export class PanelChat {
       porId('privado-chip').hidden = !activo
     }
     void window.orbe.privadoInfo().then(pintarPrivado)
+    // v2:interfaz — la tarea en segundo plano: un chip pequeño que dice si trabaja o terminó y abre su ventana. Oculto
+    // si no hay tarea. Los métodos llegan con la parte de segundo plano: hasta entonces, el chip no aparece.
+    const segundoPlano = porId('segundo-plano-boton') as HTMLButtonElement
+    const TEXTO_SEGUNDO_PLANO: Record<TareaSegundoPlano['estado'], string> = {
+      trabajando: 'En segundo plano…',
+      esperando_permiso: 'Segundo plano: pide permiso',
+      terminada: 'Segundo plano: terminada',
+      fallida: 'Segundo plano: falló',
+      detenida: 'Segundo plano: detenida'
+    }
+    window.orbe.alSegundoPlano?.((tarea) => {
+      segundoPlano.hidden = false
+      segundoPlano.dataset['estado'] = tarea.estado
+      segundoPlano.textContent = TEXTO_SEGUNDO_PLANO[tarea.estado] ?? 'Segundo plano'
+      segundoPlano.title = `${tarea.titulo} · abrir su ventana`
+    })
+    segundoPlano.addEventListener('click', () => window.orbe.segundoPlanoVentana?.(true))
     // Versión nueva: se ve el progreso de la descarga y, al terminar, «Instalar» (cierra Orbe y lo vuelve a abrir).
     const actualizar = porId('actualizar-boton') as HTMLButtonElement
     let estadoAct: EstadoActualizacion = { fase: 'nada' }
@@ -299,25 +317,23 @@ export class PanelChat {
     })
 
     window.orbe.alEventoChat((evento) => this.alEvento(evento))
+    // v2:interfaz — el Cerebro avisa del modo antes de cada respuesta; sin aviso no se pinta etiqueta.
+    window.orbe.alModo((aviso) => this.turno?.respuesta.ponerModo(aviso))
     window.orbe.alEventoPantalla((evento) => this.alEventoPantalla(evento))
     window.orbe.alOrdenApp((orden) => {
       if (orden === 'nueva-conversacion') void this.nuevaConversacion()
     })
-    void this.mostrarInfo(porId('modelo'))
+    // El nombre del modelo ya no va en la cabecera (decisión del usuario): solo en Configuración, #ajustes-modelo.
+    void this.mostrarInfo()
     this.actualizarBoton()
   }
 
-  private async mostrarInfo(chip: HTMLElement): Promise<void> {
+  private async mostrarInfo(): Promise<void> {
     try {
       const info: InfoChat | null = await window.orbe.chatInfo()
-      if (!info) return
-      chip.textContent = info.modeloLegible
-      const via = { cli: 'el CLI de Claude', api: 'la API de Anthropic', openai: 'una API compatible con OpenAI' }[info.proveedor]
-      chip.title = `${info.modelo} · mediante ${via}`
-      chip.hidden = false
-      this.aplicarIdentidad(perfilDe(info.identidad))
+      if (info) this.aplicarIdentidad(perfilDe(info.identidad))
     } catch {
-      // Sin información no se muestra el chip; el chat funciona igual.
+      // Sin información, la identidad por defecto; el chat funciona igual.
     }
   }
 

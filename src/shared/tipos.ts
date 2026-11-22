@@ -5,6 +5,7 @@ import type { EstadoCofre, ResultadoCofre } from './cofre'
 import type { TareaSegundoPlano } from './segundo-plano' // v2:memoria
 // v2:conectores
 import type { ResultadoGuia, VistaConectores } from './cofre'
+import type { AvisoModo } from './modos' // v2:interfaz
 /** Tipos y canales compartidos entre el proceso principal, el preload y la interfaz. */
 
 export type EstadoOrbe = 'reposo' | 'leyendo' | 'pensando' | 'respondiendo' | 'escuchando' | 'actuando'
@@ -113,7 +114,11 @@ export const CANALES = {
   // v2:memoria — deshacer el último borrado de la memoria (lo borrado está en `_archivo/`).
   memoriaRecuperar: 'memoria:recuperar',
   // v2:memoria — responder al permiso de la tarea en segundo plano desde su propia ventana.
-  segundoPlanoResponder: 'segundo-plano:responder'
+  segundoPlanoResponder: 'segundo-plano:responder',
+  // v2:interfaz — «Cargar tu diseño 3D» (Ajustes → Personaje): estado, elegir y copiar, y volver al conejo.
+  disenoEstado: 'personaje:diseno-estado',
+  disenoCargar: 'personaje:diseno-cargar',
+  disenoQuitar: 'personaje:diseno-quitar'
 } as const
 
 /** Versión nueva de Orbe: nada, bajando, lista para instalar, o solo aviso (portable o sin huella en GitHub). */
@@ -471,7 +476,12 @@ export interface RecursosPersonaje {
   }
   /** Si se pidió Rive y no se pudo cargar, por qué (la interfaz usa el personaje dibujado). */
   aviso?: string
+  /** v2:interfaz — el modelo 3D es el diseño que cargó el usuario (si falla al dibujarse, se vuelve al conejo). */
+  propio?: boolean
 }
+
+/** v2:interfaz — resultado de «Cargar tu diseño 3D» (null en la API si se cancela el diálogo). */
+export type ResultadoDiseno3d = { ok: true } | { ok: false; error: string }
 
 // ---------------------------------------------------------------------------------------------
 // Actividad (conectores): lo que hacen otras herramientas, para verlo en el personaje
@@ -811,6 +821,15 @@ export interface ApiOrbe {
   /** Abre en el Explorador la carpeta `extension-chrome` (la que se carga en chrome://extensions). */
   chromeCarpeta(): void
   // fin v2:chrome
+  // v2:interfaz
+  /** ¿Hay un diseño 3D propio en uso (en vez del conejo)? */
+  disenoEstado(): Promise<{ propio: boolean }>
+  /** Abre el diálogo (.glb/.gltf), valida el archivo y lo copia a la carpeta de datos. null si se cancela. */
+  disenoCargar(): Promise<ResultadoDiseno3d | null>
+  /** Borra el diseño propio: vuelve el conejo. */
+  disenoQuitar(): Promise<void>
+  /** El modo que eligió el router para la respuesta en curso (lo manda el proceso principal antes de cada respuesta). */
+  alModo(cb: (aviso: AvisoModo) => void): () => void
 }
 
 /**
