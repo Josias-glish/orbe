@@ -5,6 +5,9 @@ import { crearBandeja } from './bandeja'
 import { registrarConfiguracion } from './configuracion'
 import { registrarConectores } from './conectores'
 import { registrarCofre } from './cofre/electron'
+// v2:conectores
+import { registrarAjustesConectores } from './conectores/ajustes-ipc'
+import { conTachadoTodas, crearTachador } from './conectores/tachado'
 import { asegurarReglas } from './agente/reglas'
 import { registrarPersonaje } from './personaje'
 import { CANALES } from '../shared/tipos'
@@ -199,7 +202,11 @@ app.whenReady().then(async () => {
   // la carpeta temporal de la prueba: nunca toca el cofre ni las reglas reales.
   const rutaClienteGoogle = join(datos, 'google-cliente.json')
   const cofre = registrarCofre(orbe.ventana, join(datos, 'cofre.bin'), rutaClienteGoogle)
-  actividad.filtrarCon((texto) => cofre.tachar(texto))
+  // v2:conectores — D15: la última red tacha los valores del cofre, las claves del .env y todo lo que tenga forma de
+  // clave; y Ajustes → Conectores recibe solo `••••1234` calculado aquí (D16, D17).
+  const tachar = crearTachador(cofre, () => [config.apiKey, config.openaiKey, config.dictado.clave, config.voz.clave, config.busqueda.clave, config.vision.clave])
+  actividad.filtrarCon(tachar)
+  registrarAjustesConectores(orbe.ventana, cofre)
   try {
     if (asegurarReglas(join(datos, 'reglas.json'))) console.warn('[orbe] He creado reglas.json con las reglas por defecto.')
   } catch {
@@ -427,9 +434,8 @@ app.whenReady().then(async () => {
   app.once('will-quit', () => companero?.detener())
   const nombresAgentes = (): string[] => new AlmacenAgentes(join(datos, 'agentes')).listar().map((a) => a.nombre)
   const registro = crearRegistro(config, sistema, [
-    ...gmail,
-    ...instagram,
-    crearHerramientaCrecimiento(metricas),
+    // v2:conectores — lo que devuelven (o el error que dan) los conectores pasa por el tachado.
+    ...conTachadoTodas([...gmail, ...instagram, crearHerramientaCrecimiento(metricas)], tachar),
     crearHerramientaBuscarMemoria((c, t) => buscarEnDatos(c, t)),
     ...crearHerramientasAprender(skills, (texto) => memoria.guardarNota(texto, false, 'Aprendido de una corrección en el chat')),
     ...herramientaEcc(),
@@ -446,7 +452,7 @@ app.whenReady().then(async () => {
           )
         ]
       : []),
-    ...composio,
+    ...conTachadoTodas(composio, tachar), // v2:conectores
     ...pc
   ])
   // Leer el menú Inicio tarda unos segundos (PowerShell): se adelanta cuando Orbe ya arrancó, para que «abre Spotify» sea inmediato.

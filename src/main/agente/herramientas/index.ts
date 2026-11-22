@@ -7,6 +7,8 @@ import { crearAbrirAplicacion } from './abrir-aplicacion'
 import { crearAbrirUrl } from './abrir-url'
 import { crearBuscarWeb } from './buscar-web'
 import { crearProponerPlan } from './plan'
+// v2:conectores
+import { crearGuiaConector } from './guia-conector'
 
 /**
  * Las herramientas del agente según la configuración: cada fase del modo agente añade las suyas aquí.
@@ -25,6 +27,8 @@ export function crearRegistro(config: Config, deps?: Pick<DepsSistema, 'abrirUrl
     )
   }
   if (deps) herramientas.push(crearAbrirUrl(deps.abrirUrl), crearAbrirAplicacion(deps.catalogo, deps.lanzador))
+  // v2:conectores — `guia_conector` abre la guía oficial con el mismo `shell.openExternal` que `abrir_url`.
+  if (deps) herramientas.push(crearGuiaConector(deps.abrirUrl))
   herramientas.push(...conectores)
   // El plan solo tiene sentido si hay algo con lo que actuar.
   if (herramientas.length > 0) herramientas.unshift(crearProponerPlan())

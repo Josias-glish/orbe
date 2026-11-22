@@ -91,7 +91,7 @@ describe('ControladorCofre (lo que hay detrás de los canales)', () => {
     await control.guardar('supabase.secret', 'sb_secret_abcdefghijklmnop')
     expect(portapapeles).toBe('')
     portapapeles = 'otra cosa'
-    await control.guardar('supabase.secret', 'sb_secret_otroValor12345')
+    await control.guardar('supabase.secret', 'sb_secret_prueba_otroValor12345')
     expect(portapapeles).toBe('otra cosa')
   })
 
