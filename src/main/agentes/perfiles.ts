@@ -60,6 +60,9 @@ const PLANTILLAS: Array<Omit<PerfilAgente, 'memoria'>> = [
   }
 ]
 
+/** Los agentes que trae Orbe (el resto de la carpeta los creó el usuario). */
+export const NOMBRES_PLANTILLAS: ReadonlySet<string> = new Set(PLANTILLAS.map((p) => p.nombre))
+
 const COMUN = `Datos comunes para todos los agentes. Edítalo con lo tuyo (nombre, zona horaria, marcas, tono).
 
 - Nombre:
