@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   CANALES,
+  CANALES_CHROME, // v2:chrome
   type ApiOrbe,
   type BocadilloCompanero,
   type EstadoActualizacion,
@@ -129,7 +130,13 @@ const api: ApiOrbe = {
   segundoPlanoDetener: () => ipcRenderer.invoke(CANALES_SEGUNDO_PLANO.detener),
   segundoPlanoVentana: (mostrar) => ipcRenderer.invoke(CANALES_SEGUNDO_PLANO.ventana, mostrar === true),
   segundoPlanoResponder: (confirmacionId, permitir) => ipcRenderer.invoke(CANALES.segundoPlanoResponder, confirmacionId, permitir),
-  alSegundoPlano: (cb) => suscribir<VistaSegundoPlano>(CANALES_SEGUNDO_PLANO.evento, cb)
+  alSegundoPlano: (cb) => suscribir<VistaSegundoPlano>(CANALES_SEGUNDO_PLANO.evento, cb),
+  // v2:chrome
+  chromeEstado: () => ipcRenderer.invoke(CANALES_CHROME.estado),
+  chromeEmparejar: () => ipcRenderer.invoke(CANALES_CHROME.emparejar),
+  chromeOlvidar: () => ipcRenderer.invoke(CANALES_CHROME.olvidar),
+  chromeCarpeta: () => ipcRenderer.send(CANALES_CHROME.carpeta)
+  // fin v2:chrome
 }
 
 contextBridge.exposeInMainWorld('orbe', api)

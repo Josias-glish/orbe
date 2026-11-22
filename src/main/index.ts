@@ -99,6 +99,12 @@ import { crearHerramientasMemoria } from './agente/herramientas/memoria'
 import { crearHerramientaSegundoPlano } from './agente/herramientas/segundo-plano'
 import { ServicioSegundoPlano } from './segundo-plano/servicio'
 import { VentanaSegundoPlano, registrarSegundoPlano } from './segundo-plano/ventana'
+// v2:chrome
+import { PuenteChrome } from './chrome/puente'
+import { registrarChrome } from './chrome/ipc'
+import { crearHerramientasChrome } from './agente/herramientas/chrome'
+import { sitioDe } from './chrome/bloqueo'
+// fin v2:chrome
 
 const modoHumo = process.argv.includes('--smoke')
 // Con --real, la prueba de humo habla con Claude de verdad (gasta unos céntimos de tu plan).
@@ -340,6 +346,27 @@ app.whenReady().then(async () => {
   // Con el helper, abrir_aplicacion espera (hasta 10 s) a que salga la ventana antes de contestar.
   if (helperPc) sistema.lanzador = { ...sistema.lanzador, ventanas: () => helperPc.pedir<{ ventanas: Array<{ hwnd: number; titulo: string }> }>('ventanas').then((r) => r.ventanas) }
   const pc = controlPc ? crearHerramientasPc(controlPc) : []
+  // v2:chrome — puente con la extensión de Chrome (B11) en 127.0.0.1:47822. En la prueba de humo no se abre el puerto.
+  // `alPreguntar` lo cablea el orquestador al chat: abrir el panel y mandar `mensajeDePregunta(p, nonce)`
+  // (src/main/chrome/pregunta.ts). Mientras tanto solo abre el panel.
+  const puenteChrome = new PuenteChrome({
+    archivo: join(datos, 'chrome.json'),
+    alPreguntar: (p) => {
+      console.info(`[orbe] Pregunta desde Chrome sobre ${sitioDe(p.url)}`)
+      orbe.establecerExpandido(true)
+    }
+  })
+  registrarChrome(
+    orbe.ventana,
+    puenteChrome,
+    app.isPackaged ? join(process.resourcesPath, 'extension-chrome') : join(app.getAppPath(), 'extension-chrome')
+  )
+  if (!modoHumo) {
+    puenteChrome.iniciar().catch((e) => console.warn('[orbe] No he podido abrir el puente con Chrome (¿puerto 47822 ocupado?):', e))
+    app.once('will-quit', () => puenteChrome.detener())
+  }
+  const chrome = crearHerramientasChrome(puenteChrome)
+  // fin v2:chrome
   // Base de datos local (Etapa 9): índice de búsqueda sobre conversaciones, recuerdos, métricas y contenido. Los
   // archivos siguen siendo la fuente; el índice se rehace de ellos al buscar.
   // Skills propias (Etapa 9): solo su índice viaja en el prompt; el texto se carga con usar_skill.
@@ -478,7 +505,8 @@ app.whenReady().then(async () => {
     // v2:memoria — memoria editable (B9) y tareas en segundo plano (B10).
     ...crearHerramientasMemoria(memoria),
     crearHerramientaSegundoPlano((encargo, titulo) => segundoPlano?.iniciar(encargo, titulo) ?? { ok: false, motivo: 'El segundo plano aún no está listo.' }),
-    ...pc
+    ...pc,
+    ...chrome // v2:chrome
   ])
   // Leer el menú Inicio tarda unos segundos (PowerShell): se adelanta cuando Orbe ya arrancó, para que «abre Spotify» sea inmediato.
   if (!modoHumo && config.agente.activo && config.proveedor !== 'cli') {
