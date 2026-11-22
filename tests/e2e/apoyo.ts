@@ -126,6 +126,24 @@ export function leerRegistroRouter(texto: string): DecisionLeida[] {
 
 export const esModo = (m: string): m is IdModo => (MODOS as readonly string[]).includes(m)
 
+/**
+ * E2E 4: tres peticiones que deben caer en tres modos distintos (ninguna actúa sobre el PC: en la prueba real, con
+ * Haiku, no se abre nada). Las usan el humo y `tests/e2e/router-real.test.ts`.
+ */
+export const PETICIONES_MODOS: ReadonlyArray<{ texto: string; modo: IdModo }> = [
+  { texto: 'Investiga a fondo qué dicen los estudios sobre el sueño en adolescentes y dame fuentes', modo: 'investigacion' },
+  { texto: 'Tengo un error en mi código TypeScript: «Cannot find name foo». ¿Cómo lo arreglo?', modo: 'programacion' },
+  { texto: 'Organiza mi semana: examen el martes, entrega el jueves y entreno lunes y miércoles', modo: 'productividad' }
+]
+/** E2E 5: debe cargar la skill `asesoria-escritura`. */
+export const PETICION_ASESORIA = '¿Cómo le escribo a mi profesor para pedirle una prórroga?'
+/** E2E 3: debe contestar con el inventario real. */
+export const PREGUNTA_INVENTARIO = '¿Qué puedes hacer?'
+/** E2E 3: herramientas de los puntos de unión con nombre fijo (CONTRATOS.md) que el inventario debe listar. */
+export const HERRAMIENTAS_CONTRATO = ['inventario_orbe', 'memoria_agregar', 'memoria_modificar', 'memoria_borrar', 'segundo_plano_iniciar', 'guia_conector']
+/** E2E 11: herramientas de siempre que no deben perderse (abrir apps y webs, búsqueda). */
+export const HERRAMIENTAS_REGRESION = ['abrir_aplicacion', 'abrir_url', 'buscar_web', 'buscar_memoria']
+
 // ---------------------------------------------------------------------------------------------------------------
 // «¿Qué puedes hacer?»: ¿la respuesta enumera el inventario real?
 // ---------------------------------------------------------------------------------------------------------------

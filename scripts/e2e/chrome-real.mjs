@@ -9,7 +9,12 @@
 //   3. Lo abre con un perfil temporal y `extension-chrome/` cargada (sin cabeza salvo `--visible`), localiza el service
 //      worker de la extensión por el protocolo de DevTools y, DESDE la extensión, hace el mismo `fetch` a /estado:
 //      así se comprueba que sus host_permissions dejan hablar con Orbe.
-//   4. Cierra el navegador y borra el perfil temporal. Nunca usa el perfil del usuario ni toca %APPDATA%\orbe.
+//   4. Comprueba que el id de la extensión cargada es el fijo de Orbe (sale de la `key` del manifiesto; el puente solo
+//      acepta ese origen).
+//   5. Cierra el navegador y borra el perfil temporal. Nunca usa el perfil del usuario ni toca %APPDATA%\orbe.
+// Queda MANUAL (necesita pulsar en la ventana emergente y en Orbe): `POST /emparejar` y `GET /conexion` (WebSocket,
+// primer mensaje `{ tipo: 'hola', token }`). Para mirarlo: `--visible`, emparejar desde la ventana emergente y ver que
+// Orbe pasa a «emparejada» en `GET /estado`.
 //
 // Uso (con Orbe v2 abierto, el real o el de `npm run dev`):
 //   node scripts/e2e/chrome-real.mjs            → informe legible
@@ -24,6 +29,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const PUERTO_PUENTE_CHROME = 47822 // = src/shared/puente-chrome.ts
+const ID_EXTENSION_ORBE = 'mjdaflnoknncgkldpjciflmkhinngakh' // el que dicta la `key` de extension-chrome/manifest.json
 const raiz = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const args = process.argv.slice(2)
 const indiceExtension = args.indexOf('--extension')
@@ -204,6 +210,9 @@ async function principal() {
           continue
         }
         informe.extensionId = new URL(trabajador.url).host
+        if (indiceExtension < 0 && informe.extensionId !== ID_EXTENSION_ORBE) {
+          fallo(`la extensión cargó con el id ${informe.extensionId}, no ${ID_EXTENSION_ORBE}: ¿cambió la key del manifiesto?`)
+        }
         // Evaluar dentro del service worker no siempre contesta (se duerme); una página de la propia extensión tiene
         // su mismo origen y sus host_permissions, y siempre contesta. Se abre su manifest.json en una pestaña.
         const pestana = await cdp.orden('Target.createTarget', { url: `chrome-extension://${informe.extensionId}/manifest.json` })
