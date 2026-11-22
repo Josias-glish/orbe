@@ -48,13 +48,26 @@ Solo el usuario fusiona con main.
 | Tema | `document.documentElement.dataset.tema === 'oscuro'` |
 | Posición | `ajustes.json` `posicion: { x, y }` (ya existe) |
 
+### Enchufes entre partes (se cablean en `src/main/index.ts` al integrar)
+
+| Quién ofrece | Qué | Quién lo usa |
+|---|---|---|
+| Skills | `crearRegistroCapacidades(opciones): RegistroCapacidades` en `src/main/skills/registro.ts` | Cerebro (router e inventario), `usar_skill` |
+| Conectores | `fichasConectores(): FichaConector[]` y `conectoresInventario(): FichaConectorInventario[]` en `src/main/conectores/catalogo.ts` | Cerebro (inventario), Ajustes |
+| Memoria y segundo plano | `ServicioSegundoPlano.iniciar(encargo, titulo?)` en `src/main/segundo-plano/servicio.ts` | Cerebro (cuando el router marca `segundoPlano`), herramienta `segundo_plano_iniciar` |
+| Cerebro | `webContents.send(CANAL_MODO_TURNO, AvisoModo)` por turno | Interfaz (preload `alModo` + `.etiqueta-modo`) |
+| Chrome | `alPreguntar(p: PreguntaDesdeChrome)` inyectado en el puente | Cerebro/ServicioChat (abre el panel y manda el mensaje) |
+
+Cada parte recibe lo ajeno **por parámetro** (inyección), con un doble de prueba en sus tests, para no depender de que
+la otra rama esté hecha.
+
 ## Reparto: quién toca qué
 
 | Parte | Rama | Archivos propios |
 |---|---|---|
 | 1 Interfaz | `-interfaz` | `src/main/ventana.ts`, `geometria.ts`, `src/renderer/**` salvo lo de otras partes, `estilos.css`, `src/renderer/ajustes/vista-ajustes.ts` (salvo la sección Conectores) |
-| 2 Cerebro | `-cerebro` | `src/main/router/**` (nuevo), `src/main/inventario.ts` (nuevo), `src/main/chat/**`, `src/main/agente/bucle.ts`, `sesion.ts`, `servidor-mcp.ts`, `entorno.ts`, `herramientas/ecc.ts`, `herramientas/investigar.ts` |
-| 3 Skills y agentes | `-skills` | `src/main/skills/**`, `src/main/agentes/**`, `herramientas/aprender.ts`, `resources/skills/**` (nuevo) |
+| 2 Cerebro | `-cerebro` | `src/main/router/**` (nuevo), `src/main/inventario.ts` (nuevo), `src/main/chat/**`, `src/main/agente/bucle.ts`, `sesion.ts`, `servidor-mcp.ts`, `entorno.ts`, `herramientas/investigar.ts` |
+| 3 Skills y agentes | `-skills` | `src/main/skills/**`, `src/main/agentes/**`, `herramientas/aprender.ts`, `herramientas/ecc.ts`, `resources/skills/**` (nuevo) |
 | 4 Memoria y segundo plano | `-memoria` | `src/main/memoria/**`, `src/main/tareas/**`, `src/main/segundo-plano/**` (nuevo), `herramientas/memoria.ts` (nuevo), `src/renderer/segundo-plano/**` (nuevo), `src/renderer/memoria/**` |
 | 5 Chrome | `-chrome` | `extension-chrome/**` (nuevo), `src/main/chrome/**` (nuevo), `herramientas/chrome.ts` (nuevo) |
 | 6 Conectores y seguridad | `-conectores` | `src/main/conectores/**`, `src/main/cofre/**`, `src/shared/cofre.ts`, `herramientas/guia-conector.ts` (nuevo), `src/renderer/ajustes/conectores-ui.ts` (nuevo; la sección sale de vista-ajustes) |
