@@ -7,6 +7,7 @@ import { registrarConectores } from './conectores'
 import { registrarCofre } from './cofre/electron'
 // v2:conectores
 import { registrarAjustesConectores } from './conectores/ajustes-ipc'
+import { conectoresInventario } from './conectores/catalogo' // v2:integración
 import { conTachadoTodas, crearTachador } from './conectores/tachado'
 import { asegurarReglas } from './agente/reglas'
 import { registrarPersonaje } from './personaje'
@@ -108,6 +109,12 @@ import { registrarChrome } from './chrome/ipc'
 import { crearHerramientasChrome } from './agente/herramientas/chrome'
 import { sitioDe } from './chrome/bloqueo'
 // fin v2:chrome
+// v2:cerebro
+import type { Inventario } from '../shared/capacidades'
+import { crearHerramientaInventario } from './agente/herramientas/inventario'
+import { escribirInventario, generarInventario, textoCapacidades } from './inventario'
+import { crearRouter, LIMITE_HAIKU_MS } from './router/router'
+// fin v2:cerebro
 
 const modoHumo = process.argv.includes('--smoke')
 // Con --real, la prueba de humo habla con Claude de verdad (gasta unos céntimos de tu plan).
@@ -388,7 +395,7 @@ app.whenReady().then(async () => {
     pluginEcc,
     agentes: modoHumo ? null : new AlmacenAgentes(join(datos, 'agentes'))
   })
-  void registroCapacidades.precargar().catch(() => console.warn('[orbe] No he podido leer las skills de ECC al arrancar.'))
+  const precargaCapacidades = registroCapacidades.precargar().catch(() => console.warn('[orbe] No he podido leer las skills de ECC al arrancar.'))
   const conEccTarea = config.agente.ecc && !modoHumo && pluginEcc !== null
   const bloquePrompt = (): string | undefined =>
     [memoria.bloquePrompt(), indiceCapacidades(registroCapacidades, { eccTarea: conEccTarea })].filter(Boolean).join('\n\n') || undefined
@@ -486,9 +493,13 @@ app.whenReady().then(async () => {
   companero?.iniciar()
   app.once('will-quit', () => companero?.detener())
   const nombresAgentes = (): string[] => new AlmacenAgentes(join(datos, 'agentes')).listar().map((a) => a.nombre)
+  // v2:cerebro — el inventario se genera justo después del registro (la herramienta lo lee cuando se la llama).
+  let inventario: Inventario | null = null
+  // fin v2:cerebro
   // v2:memoria — el segundo plano se crea más abajo (necesita el contador de uso); la herramienta lo llama después.
   let segundoPlano: ServicioSegundoPlano | null = null
   const registro = crearRegistro(config, sistema, [
+    crearHerramientaInventario(() => inventario), // v2:cerebro
     // v2:conectores — lo que devuelven (o el error que dan) los conectores pasa por el tachado.
     ...conTachadoTodas([...gmail, ...instagram, crearHerramientaCrecimiento(metricas)], tachar),
     crearHerramientaBuscarMemoria((c, t) => buscarEnDatos(c, t)),
@@ -514,6 +525,44 @@ app.whenReady().then(async () => {
     ...pc,
     ...chrome // v2:chrome
   ])
+  // v2:cerebro — B3: inventario real en <userData>/inventario.json, regenerado en cada arranque.
+  // Al integrar: `capacidades: crearRegistroCapacidades(...)` (Skills) y `conectores: conectoresInventario` (Conectores).
+  // Se regenera cuando termina de leerse ECC (la precarga es asíncrona): así inventario.json lleva sus skills y agentes.
+  const regenerarInventario = (): void => {
+  inventario = generarInventario({
+    version: app.getVersion(),
+    registro,
+    capacidades: registroCapacidades,
+    conectores: () => conectoresInventario(),
+    activas: {
+      pantalla: true,
+      busquedaWeb: config.agente.busquedaMax > 0 && config.proveedor !== 'openai',
+      memoria: true,
+      tareas: true,
+      dictado: config.dictado.disponible,
+      voz: true,
+      vision: config.vision.proveedor !== 'ninguno'
+    }
+  })
+  try {
+    escribirInventario(join(datos, 'inventario.json'), inventario)
+  } catch {
+    console.warn('[orbe] No he podido escribir inventario.json.')
+  }
+  }
+  regenerarInventario()
+  void precargaCapacidades.then(regenerarInventario)
+  // B4: router con Haiku por el CLI (suscripción). En humo, sin CLI o con otro proveedor: solo reglas locales.
+  const rutaCliRouter = config.proveedor === 'cli' && !modoHumo ? resolverRutaCli(config.rutaCli || undefined) : null
+  const router = crearRouter({
+    capacidades: registroCapacidades,
+    respuestaCapacidades: () => (inventario ? textoCapacidades(inventario) : null),
+    haiku: rutaCliRouter
+      ? (sistemaRouter, mensaje) =>
+          pedirHaiku({ rutaCli: rutaCliRouter, cwd: join(datos, 'router-cli'), sistema: sistemaRouter, mensaje, limiteMs: LIMITE_HAIKU_MS })
+      : undefined
+  })
+  // fin v2:cerebro
   // Leer el menú Inicio tarda unos segundos (PowerShell): se adelanta cuando Orbe ya arrancó, para que «abre Spotify» sea inmediato.
   if (!modoHumo && config.agente.activo && config.proveedor !== 'cli') {
     setTimeout(() => void sistema.catalogo.cargar().catch(() => {}), 20_000).unref()
@@ -686,7 +735,17 @@ app.whenReady().then(async () => {
     },
     memoria,
     contadorUso,
-    () => proveedor.privado
+    () => proveedor.privado,
+    // v2:cerebro — al integrar: `iniciarSegundoPlano: (encargo, titulo) => segundoPlano.iniciar(encargo, titulo)` (Memoria).
+    {
+      router,
+      archivoRegistro: join(datos, 'router.log'),
+      iniciarSegundoPlano: async (encargo, titulo) => {
+        const r = servicioSegundoPlano.iniciar(encargo, titulo)
+        if (!r.ok) throw new Error(r.motivo)
+        return r
+      }
+    }
   )
 
   // Detener todo (N7): el atajo y la bandeja cortan la respuesta del chat y las tareas de fondo a la vez.

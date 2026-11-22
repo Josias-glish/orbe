@@ -47,6 +47,8 @@ const VARIABLES_QUE_CAMBIAN_DE_CUENTA = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TO
 const SERVIDOR_MCP = 'orbe'
 /** Variable de entorno con el secreto del servidor MCP: así no viaja en la línea de comandos. */
 const VARIABLE_TOKEN = 'ORBE_MCP_TOKEN'
+/** El tiempo máximo por defecto que documenta el CLI para una herramienta MCP (~28 h): en la práctica, sin tope. */
+export const MCP_SIN_TOPE_MS = 100_000_000
 const LIMITE_PASOS =
   'No se ejecutó: la tarea alcanzó su límite de pasos. Resume al usuario lo que lograste y lo que falta.'
 
@@ -446,9 +448,13 @@ export class ProveedorCli implements ProveedorChat {
     for (const variable of VARIABLES_QUE_CAMBIAN_DE_CUENTA) delete env[variable]
     // Ni plugins del usuario (si Orbe se lanzó desde una sesión de Claude Code, heredaría sus carpetas de plugins).
     delete env['CLAUDE_CODE_PLUGIN_DIRS']
-    // El CLI corta una herramienta MCP que pasa un rato sin responder: ecc_tarea tarda minutos y un permiso puede esperar
-    // a que vuelvas. 30 min (más que el tope de 15 de ECC); comprobado con MCP_TOOL_TIMEOUT en el CLI 2.1.322.
-    env['MCP_TOOL_TIMEOUT'] = String(30 * 60_000)
+    // Sin topes de duración (B5, decisión del usuario del 22-nov): solo corta Detener. Según la documentación del CLI
+    // (code.claude.com/docs/en/env-vars, 22-nov-2026), MCP_TOOL_TIMEOUT vale por defecto 100 000 000 ms (~28 h) y, en un
+    // servidor HTTP como el de Orbe, hay que ponerlo explícito por encima de 60 000 o cada petición se corta al minuto.
+    // Su máximo no está documentado (no verificado): se usa ese valor documentado. El vigilante de inactividad (5 min
+    // por defecto en servidores de red) se apaga con 0, también documentado.
+    env['MCP_TOOL_TIMEOUT'] = String(MCP_SIN_TOPE_MS)
+    env['CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT'] = '0'
     // Y que quepa un resultado largo (ecc_tarea devuelve hasta 60 000 caracteres).
     env['MAX_MCP_OUTPUT_TOKENS'] = '40000'
 

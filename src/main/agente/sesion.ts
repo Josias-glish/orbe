@@ -9,7 +9,7 @@ import type { RegistroHerramientas } from './registro'
 /** Lo que un proveedor necesita para funcionar como agente. */
 export interface OpcionesAgente {
   registro: RegistroHerramientas
-  /** Máximo de rondas de herramientas por tarea. */
+  /** Máximo de rondas de herramientas por tarea; `Infinity` = sin tope (por defecto desde el borrador v2). */
   maxPasos: number
   /** El usuario permitió llegar a localhost y redes privadas. */
   permitirLocal: boolean
@@ -32,8 +32,6 @@ export interface OpcionesAgente {
   /** Lee `reglas.json` al empezar cada tarea (así un cambio en el archivo vale sin reiniciar). */
   reglas?: () => Record<string, Modo>
 }
-
-export const PASOS_POR_DEFECTO = 15
 
 /** El agente solo se ofrece si hay algo que ofrecer: sin herramientas el chat sigue exactamente como antes. */
 export function agenteActivo(agente: OpcionesAgente | undefined): agente is OpcionesAgente {

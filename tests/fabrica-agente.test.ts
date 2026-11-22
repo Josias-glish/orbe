@@ -93,6 +93,13 @@ describe('el prompt del agente', () => {
     expect(p).toContain('Memoria')
   })
 
+  it('sin tope de pasos (por defecto) no menciona ningún máximo, y pide mi-voz e inventario_orbe (B5, B7)', () => {
+    const p = construirPromptSistema({ ahora: new Date(2026, 9, 4), pasosAgente: Number.POSITIVE_INFINITY })
+    expect(p).not.toMatch(/como máximo|Infinity/)
+    expect(p).toContain("usar_skill('mi-voz')")
+    expect(p).toContain('inventario_orbe')
+  })
+
   it('las instrucciones de búsqueda solo aparecen si el agente puede buscar, y no prometen herramientas que no hay', () => {
     const sin = construirPromptSistema({ ahora: new Date(2026, 9, 4), pasosAgente: 15 })
     const con = construirPromptSistema({ ahora: new Date(2026, 9, 4), pasosAgente: 15, busquedaWeb: true })

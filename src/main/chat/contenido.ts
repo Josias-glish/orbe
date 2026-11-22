@@ -8,6 +8,8 @@ export interface TurnoEntrada {
   historialPrevio?: string
   /** Algo que la propia aplicación hizo y el modelo debe saber (p. ej., que guardó una nota en la memoria). */
   notaApp?: string
+  /** El bloque del modo que eligió el router (B4). Va como nota de la app: no es parte de la orden del usuario. */
+  modo?: string
 }
 
 /** Bloques de contenido; la forma es idéntica para la API de Anthropic y para el stream-json del CLI. */
@@ -88,6 +90,7 @@ export function construirBloques(turno: TurnoEntrada): BloqueEntrada[] {
   const delante = [
     describirHistorialPrevio(turno.historialPrevio),
     describirNotaApp(turno.notaApp),
+    describirNotaApp(turno.modo),
     describirContexto(turno.contexto)
   ].filter(Boolean)
   const texto = delante.length > 0 ? `${delante.join('\n\n')}\n\n${neutralizarEtiquetas(turno.texto)}` : turno.texto

@@ -4,6 +4,12 @@ import { definirHerramienta, type Herramienta } from '../tipos'
 import { crearEsquema, crearValidador } from '../validacion'
 import { sesionCliAparte } from './ecc'
 
+/**
+ * Sin tope de duración (B5): la investigación dura lo que haga falta y se corta con Detener. `setTimeout` no admite
+ * `Infinity` (lo convierte en 1 ms), así que se usa su máximo, ~24,8 días.
+ */
+export const SIN_TOPE_MS = 2 ** 31 - 1
+
 const recorte = (t: string, max: number): string => (t.length > max ? `${t.slice(0, max - 1)}…` : t)
 
 const campos = {
@@ -109,7 +115,7 @@ export function crearHerramientaInvestigar(o: OpcionesInvestigar): Herramienta {
         entrada,
         senal: ctx.senal,
         nombre: 'La investigación',
-        tiempoMaxMs: o.tiempoMaxMs ?? 25 * 60_000,
+        tiempoMaxMs: o.tiempoMaxMs ?? SIN_TOPE_MS,
         lanzar: o.lanzar
       })
       mkdirSync(o.carpeta, { recursive: true })

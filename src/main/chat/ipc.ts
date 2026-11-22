@@ -13,7 +13,8 @@ import type { CapturaMemoria } from '../memoria/servicio'
 import type { Consumido } from '../pantalla/pendiente'
 import { esEnlaceSeguro } from './enlaces'
 import type { ProveedorChat } from './proveedor'
-import { ServicioChat, type ContadorUso } from './servicio'
+import { CANAL_MODO_TURNO, type AvisoModo } from '../../shared/modos'
+import { ServicioChat, type ContadorUso, type OpcionesCerebro } from './servicio'
 
 /** Acceso al contexto de pantalla que el usuario ha pedido leer y que espera al próximo mensaje. */
 export interface ReservaContexto {
@@ -52,7 +53,9 @@ export function registrarChat(
   memoriaChat?: MemoriaChat,
   contador?: ContadorUso,
   /** «🔒 Privado»: esa conversación no pasa por la memoria (ni se guarda ni viaja luego como «conversación anterior»). */
-  privado: () => boolean = () => false
+  privado: () => boolean = () => false,
+  /** El router de modos (B4); la etiqueta del modo se manda a esta ventana y el modo privado no pasa por él. */
+  cerebro?: Omit<OpcionesCerebro, 'alModo' | 'privado'>
 ): ServicioChat {
   const memoria = {
     get actual(): MemoriaChat | undefined {
@@ -93,7 +96,13 @@ export function registrarChat(
       }
     }
     if (!ventana.isDestroyed()) ventana.webContents.send(CANALES.chatEvento, evento)
-  }, contador)
+  }, contador, cerebro && {
+    ...cerebro,
+    privado,
+    alModo: (aviso: AvisoModo) => {
+      if (!ventana.isDestroyed()) ventana.webContents.send(CANAL_MODO_TURNO, aviso)
+    }
+  })
 
   ipcMain.handle(CANALES.chatInfo, (e) => (propia(e) ? info : null))
 
