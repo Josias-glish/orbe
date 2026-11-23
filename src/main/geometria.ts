@@ -80,6 +80,18 @@ export function rectArrastre(cursor: { x: number; y: number }, agarre: { dx: num
   return { width: tam.width, height: tam.height, x: Math.round(cursor.x - agarre.dx), y: Math.round(cursor.y - agarre.dy) }
 }
 
+/**
+ * Lleva x e y a un píxel físico entero. Al 150 % una x impar cae en medio píxel (565 × 1,5 = 847,5) y Windows redondea
+ * cada borde por su lado: la ventana de 150 pasa a medir 151 (medido con Electron 44 en el PC del usuario). El paso es
+ * el menor entero con paso × escala entero (1,5 → 2; 1,25 → 4); se cuenta desde el origen de la pantalla.
+ */
+export function alinearAPixel(rect: Rect, escala: number, origen: { x: number; y: number }): Rect {
+  let paso = 1
+  while (paso < 100 && Math.abs(paso * escala - Math.round(paso * escala)) > 1e-6) paso++
+  const alinear = (v: number, o: number): number => o + Math.round((v - o) / paso) * paso
+  return { ...rect, x: alinear(rect.x, origen.x), y: alinear(rect.y, origen.y) }
+}
+
 /** Esquina inferior derecha del área de trabajo, con un pequeño margen. */
 export function posicionPorDefecto(area: Rect): Rect {
   return {
