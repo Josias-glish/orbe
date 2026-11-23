@@ -1989,9 +1989,18 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
       globo ||= await js<string>(`(() => { const b = document.getElementById('bocadillo'); return b && !b.hidden ? b.textContent.trim() : '' })()`)
       await esperar(300)
     }
-    for (let i = 0; i < 10 && !globo; i++) {
+    // v2:memoria (ciclo 1): el globo, como los del Compañero, solo cabe con el conejo plegado; con el panel abierto
+    // (aquí se acaba de usar el chat) queda pendiente y sale al plegarlo. Se pliega para verlo y luego se vuelve a abrir.
+    const plegado = !globo && orbe.estaExpandido
+    if (plegado) orbe.establecerExpandido(false)
+    for (let i = 0; i < 20 && !globo; i++) {
       globo = await js<string>(`(() => { const b = document.getElementById('bocadillo'); return b && !b.hidden ? b.textContent.trim() : '' })()`)
       if (!globo) await esperar(300)
+    }
+    if (plegado) {
+      await esperar(300)
+      orbe.establecerExpandido(true)
+      await esperar(400)
     }
     const final = eventos().at(-1)
     r.estados = eventos().map((e) => e.estado)

@@ -113,7 +113,7 @@ describe('ServicioSegundoPlano', () => {
   })
 
   it('sin tope de duración: tras horas trabajando sigue en marcha', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'Date'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
     const p = new ProveedorFalso()
     const { servicio } = crear([p])
     servicio.iniciar('Tarea de horas')
@@ -141,6 +141,24 @@ describe('ServicioSegundoPlano', () => {
     await esperar()
     expect(servicio.estado()).toMatchObject({ estado: 'terminada', resultado: 'Abierta.' })
     expect(servicio.tareaConPermiso()).toBeNull()
+  })
+
+  it('si el globo no cabe (panel abierto), sale en cuanto se puede', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    let cabe = false
+    const globos: string[] = []
+    const p = new ProveedorFalso()
+    const { servicio } = crear([p], { globo: (texto) => (cabe ? (globos.push(texto), true) : false) })
+    servicio.iniciar('Algo', 'Informe')
+    await vi.advanceTimersByTimeAsync(0)
+    p.terminar()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(globos).toHaveLength(0)
+    cabe = true
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(globos).toEqual([expect.stringContaining('Terminé «Informe»')])
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(globos).toHaveLength(1)
   })
 
   it('sin modelo configurado, lo dice', () => {
