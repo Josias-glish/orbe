@@ -56,7 +56,7 @@ class VentanaFalsa {
 }
 
 vi.mock('electron', () => {
-  const pantalla = { workArea: { x: 0, y: 0, width: 1280, height: 720 }, scaleFactor: ESCALA }
+  const pantalla = { bounds: { x: 0, y: 0, width: 1280, height: 720 }, workArea: { x: 0, y: 0, width: 1280, height: 720 }, scaleFactor: ESCALA }
   return {
     app: { getPath: () => datos.carpeta, on: vi.fn() },
     BrowserWindow: VentanaFalsa,
@@ -74,7 +74,7 @@ vi.mock('electron', () => {
 const { CANALES } = await import('../src/shared/tipos')
 const { VentanaOrbe } = await import('../src/main/ventana')
 const { leerAjustes } = await import('../src/main/ajustes')
-const { HOLGURA_ORBE, TAM_COLAPSADO, dentroDeOrbe } = await import('../src/main/geometria')
+const { HOLGURA_ORBE, TAM_COLAPSADO, alinearAPixel, dentroDeOrbe } = await import('../src/main/geometria')
 
 /** Manda un mensaje IPC como si viniera de la página de Orbe. */
 function ipc(canal: string, ...args: unknown[]): void {
@@ -131,6 +131,37 @@ describe('arrastrar el orbe (A1, A2)', () => {
     const esperado = { x: wx - 200, y: wy - 100 }
     expect(datos.ventana.puestos.at(-1)).toMatchObject({ ...esperado, ...TAM_COLAPSADO })
     expect(leerAjustes().posicion).toEqual(esperado)
+  })
+
+  it('al 150 %, una x o y impar no hace que Windows devuelva 151×151 (E2E 1 centro y E2E 2)', () => {
+    const orbe = new VentanaOrbe('http://localhost', 'index.html')
+    const v = datos.ventana
+    const [x0, y0] = orbe.ventana.getPosition()
+    datos.cursor = { x: x0 + 75, y: y0 + 75 }
+    ipc(CANALES.arrastreInicio, 0, 0)
+    const tamanos = new Set<string>()
+    // Temblor de 0–1 px y un salto a una posición impar, como el centro de 1280×720 (565, 285).
+    for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [-1, 0], [565 - x0, 285 - y0], [566 - x0, 286 - y0], [567 - x0, 287 - y0]]) {
+      datos.cursor = { x: x0 + 75 + dx!, y: y0 + 75 + dy! }
+      ipc(CANALES.arrastreMover, 0, 0)
+      const b = v.getBounds()
+      tamanos.add(`${b.width}x${b.height}`)
+    }
+    ipc(CANALES.arrastreFin)
+    const b = v.getBounds()
+    tamanos.add(`${b.width}x${b.height}`)
+    expect([...tamanos]).toEqual(['150x150'])
+    expect(leerAjustes().posicion).toEqual({ x: b.x, y: b.y })
+  })
+
+  it('alinearAPixel: paso 2 al 150 %, 4 al 125 % y al 175 %, 1 al 100 % y al 200 %, contado desde el origen de la pantalla', () => {
+    const r = { x: 565, y: 285, width: 150, height: 150 }
+    expect(alinearAPixel(r, 1.5, { x: 0, y: 0 })).toMatchObject({ x: 566, y: 286 })
+    expect(alinearAPixel(r, 1.25, { x: 0, y: 0 })).toMatchObject({ x: 564, y: 284 })
+    expect(alinearAPixel(r, 1.75, { x: 0, y: 0 })).toMatchObject({ x: 564, y: 284 })
+    expect(alinearAPixel(r, 1, { x: 0, y: 0 })).toMatchObject({ x: 565, y: 285 })
+    expect(alinearAPixel(r, 2, { x: 0, y: 0 })).toMatchObject({ x: 565, y: 285 })
+    expect(alinearAPixel(r, 1.5, { x: 1281, y: -1 })).toMatchObject({ x: 565, y: 285 })
   })
 
   it('al soltarlo fuera, vuelve al área de trabajo dejando salir solo el margen transparente', () => {
