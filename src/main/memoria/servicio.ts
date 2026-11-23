@@ -224,6 +224,9 @@ export class ServicioMemoria {
       const cuerpo = cambios.cuerpo.replace(/\r\n?/g, '\n').trim()
       if (cuerpo.length > MAX_CUERPO) return { ok: false, error: `Es demasiado largo (máximo ${MAX_CUERPO} caracteres).` }
       siguiente.cuerpo = cuerpo
+      // Si el resumen se sacó del texto anterior (nadie lo escribió) y no llega uno nuevo, se rehace: si no, el resumen
+      // (lo que se ve en la lista y viaja al prompt) seguiría diciendo lo de antes.
+      if (cambios.titulo === undefined && cuerpo && actual.descripcion === resumir(actual.cuerpo, 140)) siguiente.descripcion = resumir(cuerpo, 140)
     }
     if (cambios.usar !== undefined) siguiente.usar = cambios.usar
     if (cambios.completo !== undefined) siguiente.completo = cambios.completo
@@ -357,8 +360,7 @@ export class ServicioMemoria {
     if (!actual) return { ok: false, error: 'Ese recuerdo no existe (mira los id con memoria_listar).' }
     const cuerpo = texto.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
     if (!cuerpo) return { ok: false, error: 'El texto nuevo está vacío. Para quitarlo, usa memoria_borrar.' }
-    const automatico = actual.descripcion === resumir(actual.cuerpo, 140)
-    const titulo = resumen?.trim() || (automatico ? resumir(cuerpo, 140) : undefined)
+    const titulo = resumen?.trim()
     return this.actualizar(id, { cuerpo, ...(titulo ? { titulo } : {}) })
   }
 

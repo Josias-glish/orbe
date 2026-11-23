@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -137,6 +137,19 @@ describe('herramientas de memoria (B9)', () => {
     expect(memoria.recuperar()).toMatchObject({ ok: false })
     expect(memoria.ultimoBorrado()).toBeNull()
     expect(existsSync(join(base, 'memoria', `${otro}.md`))).toBe(false)
+  })
+
+  it('cambiar solo el texto (como el gestor por IPC) rehace el resumen automático; uno escrito a mano se respeta', () => {
+    const { memoria, base } = crear()
+    const r = memoria.guardarNota('Mi color favorito es el verde esmeralda')
+    const id = r.ok ? r.id! : ''
+    expect(memoria.actualizar(id, { cuerpo: 'Mi color favorito es el azul cobalto' }).ok).toBe(true)
+    const archivo = readFileSync(join(base, 'memoria', `${id}.md`), 'utf8')
+    expect(archivo).toContain('azul cobalto')
+    expect(archivo).not.toContain('verde esmeralda')
+    memoria.actualizar(id, { titulo: 'Color favorito' })
+    memoria.actualizar(id, { cuerpo: 'Mi color favorito es el rojo' })
+    expect(memoria.obtener(id)!.descripcion).toBe('Color favorito')
   })
 
   it('con la memoria desactivada, agregar no guarda y lo dice', async () => {

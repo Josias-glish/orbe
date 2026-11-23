@@ -670,7 +670,8 @@ app.whenReady().then(async () => {
     contador: contadorUso,
     identidad: perfilDe(config.identidad),
     notificar: (titulo, cuerpo) => {
-      if (modoHumo || !Notification.isSupported()) return
+      // También en la prueba de humo: allí `Notification.prototype.show` está interceptado (E2E 7) y solo se anota.
+      if (!Notification.isSupported()) return
       const aviso = new Notification({ title: titulo, body: cuerpo, silent: false })
       aviso.on('click', () => ventanaSegundoPlano.abrir(true))
       aviso.show()

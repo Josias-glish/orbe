@@ -9,6 +9,9 @@ import { ServicioTareas } from '../tareas/servicio'
 
 /** Cuántas acciones recientes se enseñan en la ventana. */
 export const MAX_ACCIONES = 40
+/** Si el globo no cabe ahora (panel abierto u Orbe oculto), se reintenta cada tanto hasta este plazo. */
+export const GLOBO_REINTENTO_MS = 1500
+export const GLOBO_PLAZO_MS = 10 * 60_000
 
 export type InicioSegundoPlano = { ok: true; id: string } | { ok: false; motivo: string }
 
@@ -79,6 +82,8 @@ export class ServicioSegundoPlano {
   private detenidaSinEmpezar = false
   /** El último estado que se avisó, para notificar una sola vez cada cambio. */
   private avisado: EstadoSegundoPlano | null = null
+  /** Globo pendiente de mostrar (el panel estaba abierto al terminar). */
+  private relojGlobo: ReturnType<typeof setInterval> | null = null
   private readonly frases: ReturnType<typeof frases>
   private readonly nombre: string
 
@@ -125,6 +130,7 @@ export class ServicioSegundoPlano {
     this.acciones = []
     this.detenidaSinEmpezar = false
     this.avisado = null
+    this.pararGlobo()
     const nombre = (titulo?.replace(/\s+/g, ' ').trim() || tituloDe(texto)).slice(0, TITULO_MAX)
     const r = this.tareas.guardar({ titulo: nombre, instruccion: texto, programa: { tipo: 'ahora' }, activa: true, soloSiHayAlgo: false })
     if ('error' in r) return { ok: false, motivo: r.error }
@@ -185,7 +191,13 @@ export class ServicioSegundoPlano {
 
   /** Al salir de Orbe. */
   cerrar(): void {
+    this.pararGlobo()
     this.tareas.detener()
+  }
+
+  private pararGlobo(): void {
+    if (this.relojGlobo) clearInterval(this.relojGlobo)
+    this.relojGlobo = null
   }
 
   private tarea(): TareaVista | null {
@@ -210,11 +222,21 @@ export class ServicioSegundoPlano {
   private avisar(t: VistaSegundoPlano): void {
     const resumen = (t.resultado ?? '').replace(/\s+/g, ' ').slice(0, 180)
     const globo = (texto: string): void => {
-      try {
-        this.d.globo?.(texto)
-      } catch {
-        // sin globo (Orbe oculto o panel abierto): queda la notificación
+      const intentar = (): boolean => {
+        try {
+          return this.d.globo?.(texto) !== false
+        } catch {
+          return true // falló de verdad: queda la notificación, no se insiste
+        }
       }
+      this.pararGlobo()
+      if (intentar()) return
+      // El globo solo cabe con el conejo plegado y a la vista (como los del Compañero): sale en cuanto se pliegue.
+      const hasta = (this.d.ahora ?? Date.now)() + GLOBO_PLAZO_MS
+      this.relojGlobo = setInterval(() => {
+        if (intentar() || (this.d.ahora ?? Date.now)() > hasta) this.pararGlobo()
+      }, GLOBO_REINTENTO_MS)
+      this.relojGlobo.unref?.()
     }
     switch (t.estado) {
       case 'esperando_permiso':

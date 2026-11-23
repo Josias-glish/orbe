@@ -54,6 +54,9 @@ export class VistaMemoria {
   private borrador = ''
   private confirmandoVaciar = false
   private temporizadorVaciar = 0
+  /** Recuerdo cuyo «Borrar» ya se pulsó una vez: el segundo clic lo borra (decisión del 22-nov: borrar se confirma). */
+  private confirmandoBorrar: string | null = null
+  private temporizadorBorrar = 0
 
   constructor(
     private readonly raiz: HTMLElement,
@@ -81,6 +84,8 @@ export class VistaMemoria {
     this.abierto = null
     this.confirmandoVaciar = false
     window.clearTimeout(this.temporizadorVaciar)
+    this.confirmandoBorrar = null
+    window.clearTimeout(this.temporizadorBorrar)
   }
 
   // -------------------------------------------------------------------------------------------
@@ -117,6 +122,19 @@ export class VistaMemoria {
   }
 
   private async borrar(id: string): Promise<void> {
+    // Primer clic: pide confirmación (4 s para pulsar otra vez); lo borrado va a `_archivo/` y se puede recuperar.
+    if (this.confirmandoBorrar !== id) {
+      this.confirmandoBorrar = id
+      window.clearTimeout(this.temporizadorBorrar)
+      this.temporizadorBorrar = window.setTimeout(() => {
+        this.confirmandoBorrar = null
+        this.pintar()
+      }, 4000)
+      this.pintar()
+      return
+    }
+    window.clearTimeout(this.temporizadorBorrar)
+    this.confirmandoBorrar = null
     if (this.aplicar(await window.orbe.memoriaBorrar(id)) && this.abierto === id) {
       this.abierto = null
       this.pintar()
@@ -344,7 +362,11 @@ export class VistaMemoria {
       boton('boton-memoria primario', 'Guardar cambios', () =>
         void this.actualizar(r.id, { titulo: campoTitulo.value, cuerpo: campoCuerpo.value, completo: casilla.checked })
       ),
-      boton('boton-memoria peligro', 'Borrar', () => void this.borrar(r.id))
+      boton(
+        `boton-memoria peligro${this.confirmandoBorrar === r.id ? ' confirmar' : ''}`,
+        this.confirmandoBorrar === r.id ? '¿Borrar? Pulsa otra vez' : 'Borrar',
+        () => void this.borrar(r.id)
+      )
     )
     detalle.append(campoTitulo, campoCuerpo, completo, origen, acciones)
     return detalle
