@@ -27,6 +27,11 @@ export const INTERVALO_ENCIMA_MS = 3000
 /** Controla la ventana flotante: creación, colapsar/expandir, arrastre y posición recordada. */
 export class VentanaOrbe {
   readonly ventana: BrowserWindow
+  /**
+   * De dónde sale el cursor durante un arrastre. Por defecto, el real; la prueba de humo lo sustituye para arrastrar
+   * sin mover el ratón de verdad. Nunca se usan las coordenadas que manda la página (ver arrastreInicio).
+   */
+  cursor: () => { x: number; y: number } = () => screen.getCursorScreenPoint()
   private expandido = false
   /** Plegado, pero con el bocadillo del Compañero a la vista (la ventana crece sin moverse el personaje). */
   private bocadillo = false
@@ -339,14 +344,14 @@ export class VentanaOrbe {
       if (!propia(evento)) return
       // Arrastrar con el bocadillo a la vista: primero vuelve a ser solo el personaje.
       if (this.bocadillo) this.mostrarBocadillo(false)
-      const cursor = screen.getCursorScreenPoint()
+      const cursor = this.cursor()
       const [wx, wy] = this.ventana.getPosition()
       this.arrastre = { dx: cursor.x - wx, dy: cursor.y - wy, rect: { ...this.tamanoActual(), x: wx, y: wy } }
     })
 
     ipcMain.on(CANALES.arrastreMover, (evento) => {
       if (!propia(evento) || !this.arrastre) return
-      this.arrastre.rect = rectArrastre(screen.getCursorScreenPoint(), this.arrastre, this.tamanoActual())
+      this.arrastre.rect = rectArrastre(this.cursor(), this.arrastre, this.tamanoActual())
       this.ventana.setBounds(this.arrastre.rect)
     })
 

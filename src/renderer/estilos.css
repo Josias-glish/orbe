@@ -178,7 +178,8 @@ input {
 .panel-titulo {
   font-weight: 650;
   letter-spacing: 0.02em;
-  background: linear-gradient(90deg, var(--cian), var(--violeta));
+  /* AA (v2): el degradado acababa en el violeta (3,3:1 con 14 px); estos dos extremos dan 6,9:1 y 5,4:1 en el peor fondo. */
+  background: linear-gradient(90deg, #67e8f9, #c4b5fd);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;

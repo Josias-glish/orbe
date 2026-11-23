@@ -3,7 +3,7 @@ import { CANALES, type ResultadoMemoria } from '../shared/tipos'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { guardarAjustes, leerAjustes } from './ajustes'
-import { ALTO_EXTRA_ORBE, TAM_COLAPSADO, TAM_PANEL_MIN, panelDeVentana, posicionPorDefecto } from './geometria'
+import { ALTO_EXTRA_ORBE, HOLGURA_ORBE, TAM_COLAPSADO, TAM_PANEL_MIN, panelDeVentana, posicionPorDefecto } from './geometria'
 import { CANAL_MODO_TURNO, SKILL_ASESORIA, type AvisoModo } from '../shared/modos'
 import { CANALES_SEGUNDO_PLANO, TITULO_VENTANA_SEGUNDO_PLANO, type TareaSegundoPlano } from '../shared/segundo-plano'
 import { PUERTO_PUENTE_CHROME } from '../shared/puente-chrome'
@@ -2018,7 +2018,9 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     comprobar('E2E 9: el tema es oscuro (data-tema="oscuro")', (await js<string | undefined>(`document.documentElement.dataset.tema`)) === 'oscuro')
     comprobar('E2E 9: la cabecera del chat ya no tiene #modelo', !(await existe('#modelo')))
     // Colores calculados, pasados a sRGB con un lienzo (así da igual que el CSS use oklch o color-mix).
-    const medir = (selectores: string[]): Promise<Array<{ s: string; color?: string; fondos?: string[] }>> =>
+    // Un texto con degradado (background-clip: text) tiene color transparente: se miden los colores del degradado y
+    // cuenta el de menos contraste.
+    const medir = (selectores: string[]): Promise<Array<{ s: string; color?: string; colores?: string[]; fondos?: string[] }>> =>
       js(`(() => {
         const c = document.createElement('canvas').getContext('2d');
         const norm = (v) => { c.fillStyle = '#000'; c.fillStyle = v; return c.fillStyle };
@@ -2027,14 +2029,17 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
           if (!e) return { s };
           const fondos = [];
           for (let n = e; n; n = n.parentElement) fondos.push(norm(getComputedStyle(n).backgroundColor));
-          return { s, color: norm(getComputedStyle(e).color), fondos };
+          const st = getComputedStyle(e);
+          const degradado = (st.backgroundClip === 'text' || st.webkitBackgroundClip === 'text') ? (st.backgroundImage.match(/rgba?[(][^)]*[)]/g) ?? []).map(norm) : [];
+          return { s, color: norm(st.color), colores: degradado, fondos };
         });
       })()`)
     const evaluarContraste = (medidas: Awaited<ReturnType<typeof medir>>): Array<{ s: string; razon: number | null }> =>
       medidas.map((m) => {
-        const color = m.color ? parsearColor(m.color) : null
         const fondos = (m.fondos ?? []).map(parsearColor).filter((f): f is Rgba => f !== null)
-        return { s: m.s, razon: color ? Math.round(contrasteSobrePila(color, fondos) * 100) / 100 : null }
+        const colores = (m.colores?.length ? m.colores : m.color ? [m.color] : []).map(parsearColor).filter((c): c is Rgba => c !== null)
+        const razon = colores.length > 0 ? Math.min(...colores.map((c) => contrasteSobrePila(c, fondos))) : null
+        return { s: m.s, razon: razon === null ? null : Math.round(razon * 100) / 100 }
       })
     orbe.establecerExpandido(true)
     await esperar(400)
@@ -2140,13 +2145,23 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     const area = screen.getDisplayNearestPoint({ x: original.x + original.width / 2, y: original.y + original.height / 2 }).workArea
     r.area = area
     r.escala = screen.getDisplayNearestPoint({ x: original.x, y: original.y }).scaleFactor
+    // El proceso principal lee el cursor él mismo (no se fía de las coordenadas de la página): durante esta sección el
+    // «cursor» es un puntero simulado que se mueve antes de cada mensaje, y al acabar vuelve el real.
+    let puntero = { x: 0, y: 0 }
+    const cursorReal = orbe.cursor
+    orbe.cursor = () => ({ ...puntero })
+    /** Mueve el puntero simulado y manda el mensaje de arrastre por el mismo IPC que el renderer. */
+    const arrastreIpc = (orden: 'arrastreInicio' | 'arrastreMover', x: number, y: number): Promise<unknown> => {
+      puntero = { x, y }
+      return js(`window.orbe.${orden}(${x}, ${y})`)
+    }
     /** El mismo camino que el renderer al arrastrar al personaje: inicio, varios movimientos y fin por IPC. */
     const arrastrar = async (x: number, y: number): Promise<Electron.Rectangle> => {
       const b = orbe.ventana.getBounds()
       const [ox, oy] = [b.x + 75, b.y + 75]
-      await js(`window.orbe.arrastreInicio(${ox}, ${oy})`)
+      await arrastreIpc('arrastreInicio', ox, oy)
       for (let i = 1; i <= 6; i++) {
-        await js(`window.orbe.arrastreMover(${Math.round(ox + ((x - b.x) * i) / 6)}, ${Math.round(oy + ((y - b.y) * i) / 6)})`)
+        await arrastreIpc('arrastreMover', Math.round(ox + ((x - b.x) * i) / 6), Math.round(oy + ((y - b.y) * i) / 6))
         await esperar(30)
       }
       await js(`window.orbe.arrastreFin()`)
@@ -2154,12 +2169,15 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
       return orbe.ventana.getBounds()
     }
     const { width: an, height: al } = TAM_COLAPSADO
+    // La caja del orbe plegado puede salirse del área solo por su margen transparente (HOLGURA_ORBE): lo visible del
+    // conejo queda pegado al borde y dentro del área de trabajo.
+    const h = HOLGURA_ORBE
     const destinos: Array<{ nombre: string; x: number; y: number; esperado: { x: number; y: number } }> = [
       // Un poco fuera de cada esquina: Orbe debe quedarse pegado al borde, dentro del área de trabajo.
-      { nombre: 'arriba-izquierda', x: area.x - 40, y: area.y - 40, esperado: { x: area.x, y: area.y } },
-      { nombre: 'arriba-derecha', x: area.x + area.width - an + 40, y: area.y - 40, esperado: { x: area.x + area.width - an, y: area.y } },
-      { nombre: 'abajo-izquierda', x: area.x - 40, y: area.y + area.height - al + 40, esperado: { x: area.x, y: area.y + area.height - al } },
-      { nombre: 'abajo-derecha', x: area.x + area.width - an + 40, y: area.y + area.height - al + 40, esperado: { x: area.x + area.width - an, y: area.y + area.height - al } },
+      { nombre: 'arriba-izquierda', x: area.x - 40, y: area.y - 40, esperado: { x: area.x - h.x, y: area.y - h.arriba } },
+      { nombre: 'arriba-derecha', x: area.x + area.width - an + 40, y: area.y - 40, esperado: { x: area.x + area.width - an + h.x, y: area.y - h.arriba } },
+      { nombre: 'abajo-izquierda', x: area.x - 40, y: area.y + area.height - al + 40, esperado: { x: area.x - h.x, y: area.y + area.height - al + h.abajo } },
+      { nombre: 'abajo-derecha', x: area.x + area.width - an + 40, y: area.y + area.height - al + 40, esperado: { x: area.x + area.width - an + h.x, y: area.y + area.height - al + h.abajo } },
       { nombre: 'centro', x: Math.round(area.x + area.width / 2 - an / 2), y: Math.round(area.y + area.height / 2 - al / 2), esperado: { x: Math.round(area.x + area.width / 2 - an / 2), y: Math.round(area.y + area.height / 2 - al / 2) } }
     ]
     const casi = (a: number, b: number): boolean => Math.abs(a - b) <= 1
@@ -2168,7 +2186,7 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
       const b = await arrastrar(d.x, d.y)
       const guardada = leerAjustes().posicion
       resultados[d.nombre] = { bounds: b, guardada }
-      const dentro = b.x >= area.x && b.y >= area.y && b.x + b.width <= area.x + area.width && b.y + b.height <= area.y + area.height
+      const dentro = b.x + h.x >= area.x && b.y + h.arriba >= area.y && b.x + b.width - h.x <= area.x + area.width && b.y + b.height - h.abajo <= area.y + area.height
       comprobar(`E2E 1: arrastrado a ${d.nombre}, queda ahí y dentro de los bordes`, dentro && casi(b.x, d.esperado.x) && casi(b.y, d.esperado.y), { b, esperado: d.esperado, area })
       comprobar(`E2E 1: arrastrado a ${d.nombre}, el tamaño no cambia`, b.width === an && b.height === al, b)
       comprobar(`E2E 1: arrastrado a ${d.nombre}, ajustes.json guarda la posición`, guardada?.x === b.x && guardada?.y === b.y, guardada)
@@ -2225,10 +2243,10 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     const temblarPorIpc = async (): Promise<void> => {
       const b = orbe.ventana.getBounds()
       const [ox, oy] = [b.x + 60, b.y + b.height - 60]
-      await js(`window.orbe.arrastreInicio(${ox}, ${oy})`)
+      await arrastreIpc('arrastreInicio', ox, oy)
       const fin = Date.now() + 5000
       for (let i = 0; Date.now() < fin; i++) {
-        await js(`window.orbe.arrastreMover(${ox + jitter(i)}, ${oy + jitter(i + 3)})`)
+        await arrastreIpc('arrastreMover', ox + jitter(i), oy + jitter(i + 3))
         await esperar(40)
       }
       await js(`window.orbe.arrastreFin()`)
@@ -2248,6 +2266,7 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     orbe.establecerExpandido(false)
     await esperar(400)
     await arrastrar(original.x, original.y)
+    orbe.cursor = cursorReal
   }
 
   /** La sección E2E v2 del humo de demo, después de todo lo de siempre. */
