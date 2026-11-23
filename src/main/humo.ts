@@ -1226,7 +1226,8 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await pulsar('#ajustes-boton')
     await esperarSelector('#ajustes:not([hidden]) .ajuste-seccion', 3000)
     comprobar('la configuración se abre y esconde el chat', (await js<boolean>(`document.querySelector('.panel-cuerpo').hidden`)) && (await existe('#ajustes-boton[aria-pressed="true"]')))
-    comprobar('tiene las siete secciones (con «Identidad», «Conectores» y «Visión»)', (await textosDe('#ajustes .ajuste-titulo')).length === 7, await textosDe('#ajustes .ajuste-titulo'))
+    // v2: ocho secciones, con la nueva de Chrome (parte Chrome).
+    comprobar('tiene las ocho secciones (con «Identidad», «Conectores», «Chrome» y «Visión»)', (await textosDe('#ajustes .ajuste-titulo')).length === 8, await textosDe('#ajustes .ajuste-titulo'))
     comprobar('el menú de la configuración ofrece Claude (CLI y API) y otras IA', (await textoDe('#ajustes select[aria-label="Quién responde"]')).includes('Otra IA compatible con OpenAI'))
     comprobar('la configuración se organiza en 7 grupos más Consumo, Memoria, Voz, Fondo y Tutorial', (await contar('#ajustes .ajustes-grupo[data-grupo]')) === 7 && (await contar('#ajustes .ajustes-grupo[data-aparte]')) === 5)
     comprobar('los grupos llevan iconos dibujados, no emojis', (await contar('#ajustes .ajustes-grupo-icono svg')) === 12)
@@ -1679,11 +1680,14 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     const aguja = (): Promise<string> => js(`document.getElementById('potencia-boton').style.getPropertyValue('--aguja')`)
 
     p.nivelInicial = await js(`document.getElementById('potencia-boton').dataset.nivel`)
-    comprobar('el marcador empieza en «medium»', p.nivelInicial === 'medium', p.nivelInicial)
+    // v2: el esfuerzo por defecto pasó a «high» (decisión del usuario, parte Cerebro).
+    comprobar('el marcador empieza en «high»', p.nivelInicial === 'high', p.nivelInicial)
     await pulsar('#potencia-boton')
     comprobar('el marcador abre su menú', await esperarSelector('#potencia-menu:not([hidden])', 3000))
     p.menuInicial = await textoDe('#potencia-menu')
-    comprobar('el menú dice el nivel y explica cuándo se aplica', /Equilibrado/.test(String(p.menuInicial)) && /próximo mensaje/.test(String(p.menuInicial)), p.menuInicial)
+    comprobar('el menú dice el nivel y explica cuándo se aplica', /Potente/.test(String(p.menuInicial)) && /próximo mensaje/.test(String(p.menuInicial)), p.menuInicial)
+    await moverA(1)
+    await esperar(300)
     comprobar('con el nivel medio no avisa del gasto', await js<boolean>(`document.querySelector('#potencia-menu .potencia-costo').hidden`))
     await capturar('12a-potencia')
 
@@ -1718,9 +1722,9 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await esperar(300)
     comprobar('abrir otro menú cierra el de potencia', !(await menuAbierto()))
     await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
-    // Se deja en el punto medio, como empezó.
+    // Se deja en «high», como empezó.
     await pulsar('#potencia-boton')
-    await moverA(1)
+    await moverA(2)
     await esperar(300)
     await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
   }
@@ -2281,9 +2285,13 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await seccion('E2E 8', pasosChrome)
     // E2E 11 (inventario): las herramientas de siempre siguen en el inventario que ve el modelo.
     await seccion('E2E 11', async () => {
-      const nombres = ((JSON.parse(leerTexto(rutaDatos('inventario.json')) || '{}') as { herramientas?: Array<{ nombre: string }> }).herramientas ?? []).map((h) => h.nombre)
+      const inv = JSON.parse(leerTexto(rutaDatos('inventario.json')) || '{}') as { herramientas?: Array<{ nombre: string }>; capacidades?: string[] }
+      const nombres = (inv.herramientas ?? []).map((h) => h.nombre)
       const faltan = HERRAMIENTAS_REGRESION.filter((h) => !nombres.includes(h))
-      comprobar('E2E 11: abrir apps y webs y la búsqueda siguen en el inventario', faltan.length === 0, faltan)
+      comprobar('E2E 11: abrir apps y webs y la memoria siguen en el inventario', faltan.length === 0, faltan)
+      // La búsqueda es nativa con el CLI y la API (capacidad «Buscar en internet»); `buscar_web` solo existe con
+      // proveedores compatibles con OpenAI. Vale cualquiera de las dos.
+      comprobar('E2E 11: la búsqueda en internet sigue en el inventario', (inv.capacidades ?? []).some((c) => /buscar en internet/i.test(c)) || nombres.includes('buscar_web'), inv.capacidades)
       marcarManual(11, 'abrir apps y webs de verdad: `node scripts/e2e/regresion-real.mjs` (guiado, con Orbe abierto)')
     })
     await seccion('E2E 1', pasosArrastre)

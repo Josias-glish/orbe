@@ -134,6 +134,13 @@ describe('E2E apoyo: manifiesto MV3', () => {
     expect(erroresManifiesto(bueno, existe)).toEqual([])
   })
 
+  it('la CSP solo cuenta en script-src/object-src: connect-src a Orbe en local es válido', () => {
+    const local = { extension_pages: "script-src 'self'; object-src 'self'; connect-src http://127.0.0.1:47822 ws://127.0.0.1:47822" }
+    expect(erroresManifiesto({ ...bueno, content_security_policy: local }, existe)).toEqual([])
+    const remoto = { extension_pages: "script-src 'self' https://cdn.example.com; connect-src http://127.0.0.1:47822" }
+    expect(erroresManifiesto({ ...bueno, content_security_policy: remoto }, existe)).toContain('la CSP permite eval o código remoto')
+  })
+
   it('rechaza lo de MV2, los archivos que faltan y la CSP con eval', () => {
     const malo = {
       ...bueno,

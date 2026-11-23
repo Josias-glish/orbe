@@ -141,8 +141,9 @@ export const PETICION_ASESORIA = '¿Cómo le escribo a mi profesor para pedirle 
 export const PREGUNTA_INVENTARIO = '¿Qué puedes hacer?'
 /** E2E 3: herramientas de los puntos de unión con nombre fijo (CONTRATOS.md) que el inventario debe listar. */
 export const HERRAMIENTAS_CONTRATO = ['inventario_orbe', 'memoria_agregar', 'memoria_modificar', 'memoria_borrar', 'segundo_plano_iniciar', 'guia_conector']
-/** E2E 11: herramientas de siempre que no deben perderse (abrir apps y webs, búsqueda). */
-export const HERRAMIENTAS_REGRESION = ['abrir_aplicacion', 'abrir_url', 'buscar_web', 'buscar_memoria']
+/** E2E 11: herramientas de siempre que no deben perderse (abrir apps y webs, memoria). La búsqueda web se mira aparte:
+ * con el CLI y la API es nativa (capacidad «Buscar en internet») y `buscar_web` solo existe con proveedores OpenAI. */
+export const HERRAMIENTAS_REGRESION = ['abrir_aplicacion', 'abrir_url', 'buscar_memoria']
 
 // ---------------------------------------------------------------------------------------------------------------
 // «¿Qué puedes hacer?»: ¿la respuesta enumera el inventario real?
@@ -291,7 +292,18 @@ export function erroresManifiesto(manifiesto: unknown, existe: (ruta: string) =>
   for (const p of permisos) if (/^(https?|\*):\/\//.test(p) || p === '<all_urls>') e.push(`el permiso de sitio «${p}» va en host_permissions en MV3`)
   const csp = m['content_security_policy']
   const textoCsp = typeof csp === 'string' ? csp : JSON.stringify(csp ?? '')
-  if (/unsafe-eval|https?:\/\//.test(textoCsp)) e.push('la CSP permite eval o código remoto')
+  // Solo cuentan las directivas que cargan código (script-src, object-src; default-src si falta script-src):
+  // `connect-src http://127.0.0.1:47822 ws://…` es justo cómo habla con Orbe, no código remoto.
+  const directivas = new Map(
+    textoCsp
+      .replace(/^"|"$/g, '')
+      .split(/[;"]/)
+      .map((d) => d.trim().split(/\s+/))
+      .filter((d) => d[0])
+      .map((d) => [d[0]!.toLowerCase(), d.slice(1).join(' ')] as const)
+  )
+  const deCodigo = ['script-src', 'object-src', ...(directivas.has('script-src') ? [] : ['default-src'])]
+  if (deCodigo.some((d) => /(?<!wasm-)unsafe-eval|https?:\/\/|\*/.test(directivas.get(d) ?? ''))) e.push('la CSP permite eval o código remoto')
   // Todos los archivos que nombra el manifiesto deben estar en la carpeta.
   const archivos: string[] = []
   for (const cs of (Array.isArray(m['content_scripts']) ? m['content_scripts'] : []) as Array<Record<string, unknown>>) {
