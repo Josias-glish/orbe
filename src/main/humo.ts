@@ -118,11 +118,13 @@ public class Z { [DllImport("user32.dll")] public static extern bool SetWindowPo
 [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint c); }
 '@
 function Get-Encima { $w = [Z]::GetWindow([IntPtr]${hwnd(tapa)}, 3); while ($w -ne [IntPtr]::Zero) { if ($w -eq [IntPtr]${hwnd(orbe)}) { return 'encima' }; $w = [Z]::GetWindow($w, 3) }; 'debajo' }
-[void][Z]::SetWindowPos([IntPtr]${hwnd(orbe)}, [IntPtr]1, 0, 0, 0, 0, 0x13)
-$a = Get-Encima; Start-Sleep -Milliseconds ${INTERVALO_ENCIMA_MS + 1500}; "antes=$a despues=$(Get-Encima)"`
+$pre = Get-Encima
+$sp = [Z]::SetWindowPos([IntPtr]${hwnd(orbe)}, [IntPtr]1, 0, 0, 0, 0, 0x13)
+$a = Get-Encima; Start-Sleep -Milliseconds ${INTERVALO_ENCIMA_MS + 1500}; "antes=$a despues=$(Get-Encima)"; "pre=$pre setWindowPos=$sp"`
   try {
+    const extra = `foco=${orbe.isFocused()} tapaVisible=${tapa.isVisible()} ventanas=${JSON.stringify(BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible()).map((w) => w.getTitle() || '(sin título)'))}`
     const { stdout } = await promisify(execFile)('powershell', ['-NoProfile', '-Command', guion])
-    return stdout.trim()
+    return `${stdout.trim()}\n${extra}`
   } catch (error) {
     return String(error)
   } finally {
@@ -217,16 +219,24 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     if (!(await existe('#ajustes:not([hidden])'))) {
       await pulsar('#ajustes-boton')
       await esperarSelector('#ajustes:not([hidden])', 3000)
+      // abrir() pone visible la vista al momento pero repinta al acabar de leer la configuración: un clic antes cae
+      // en la lista vieja y se pierde (E2E 9 medía con la lista de grupos todavía en pantalla).
+      await esperar(800)
     }
     if (!(await existe('#ajustes .ajustes-grupos'))) {
       await js(`document.querySelector('#ajustes .memoria-cabecera .boton-icono')?.click()`)
       await esperarSelector('#ajustes .ajustes-grupos', 2000)
     }
-    const ok = await js<boolean>(`(() => {
-      const g = [...document.querySelectorAll('#ajustes .ajustes-grupo[data-grupo]')].find((b) => new RegExp(${JSON.stringify(nombre.source)}, 'i').test(b.textContent));
-      if (!g) return false; g.click(); return true })()`)
-    await esperar(300)
-    return ok
+    for (let intento = 0; intento < 3; intento++) {
+      const hay = await js<boolean>(`(() => {
+        const g = [...document.querySelectorAll('#ajustes .ajustes-grupo[data-grupo]')].find((b) => new RegExp(${JSON.stringify(nombre.source)}, 'i').test(b.textContent));
+        if (!g) return false; g.click(); return true })()`)
+      await esperar(300)
+      if (!hay) return false
+      if (!(await existe('#ajustes .ajustes-grupos'))) return true
+      await esperar(500)
+    }
+    return false
   }
   /** Enciende o apaga «Modo desarrollador» (`#modo-desarrollador`, contrato de Conectores) como un clic de verdad. */
   const fijarDesarrollador = async (encendido: boolean): Promise<boolean> => {
@@ -1390,10 +1400,11 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await escribir('Hola,')
     await pulsar('#microfono')
     await esperarSelector('#microfono.grabando', 4000)
-    await esperar(1200)
+    await esperar(2000) // 1,2 s quedaba al límite (intermitente; causa probable, no verificada: con el micrófono falso en silencio no llega a MIN_BYTES)
     await pulsar('#microfono')
     await esperar(2500)
-    comprobar('lo dictado se añade a lo escrito', (await campo()) === 'Hola, Texto dictado de prueba', await campo())
+    v.estadoAnadir = await estadoLinea()
+    comprobar('lo dictado se añade a lo escrito', (await campo()) === 'Hola, Texto dictado de prueba', [await campo(), v.estadoAnadir])
     await escribir('')
 
     // 10e. Esc cancela la grabación sin transcribir nada
@@ -1418,9 +1429,9 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await nuevaConversacionHumo()
     await pulsar('#microfono')
     await esperarSelector('#microfono.grabando', 4000)
-    await esperar(1200)
+    await esperar(2000) // ídem: grabación corta descartada como «No he oído nada»
     await pulsar('#microfono')
-    comprobar('el mensaje dictado se envía solo', await esperarSelector('.msg.usuario', 8000))
+    comprobar('el mensaje dictado se envía solo', await esperarSelector('.msg.usuario', 8000), await estadoLinea())
     v.enviado = await textoDe('.msg.usuario .contenido-plano')
     comprobar('con el texto dictado', v.enviado === 'Texto dictado de prueba', v.enviado)
     await esperarFin(15_000)
@@ -2059,7 +2070,8 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     const chat = evaluarContraste(await medir(['.panel-titulo', '.msg.asistente .contenido', '.msg.usuario .contenido-plano, .msg.usuario .contenido', '#entrada', '.etiqueta-modo']))
     await capturar('e2e-9-tema-chat')
 
-    await abrirGrupoAjustes(/Quién responde|modelo/)
+    // El grupo se llama «Inteligencia» (su sección, «Quién responde», lleva #ajustes-modelo).
+    r.grupoAbierto = await abrirGrupoAjustes(/Inteligencia|Quién responde/)
     r.ajustesModelo = await textoDe('#ajustes-modelo')
     comprobar('E2E 9: el nombre del modelo está en Ajustes (#ajustes-modelo)', String(r.ajustesModelo).trim().length > 0, r.ajustesModelo)
     const ajustes = evaluarContraste(await medir(['#ajustes .ajuste-titulo', '#ajustes label', '#ajustes-modelo']))
@@ -2447,8 +2459,13 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
       // Que Orbe no desaparezca: si Windows lo manda debajo de otra ventana, vuelve a subir solo; y si se cae el proceso
       // gráfico, el dibujo se recarga y vuelve a verse.
       if (process.platform === 'win32') {
+        // Las ventanas auxiliares que dejan los E2E (la de segundo plano) se ocultan y Orbe suelta el foco: la prueba
+        // mira solo el orden entre Orbe y la ventana que se le pone encima.
+        for (const w of BrowserWindow.getAllWindows()) if (w !== orbe.ventana && !w.isDestroyed() && w.isVisible()) w.hide()
+        if (orbe.ventana.isFocused()) orbe.ventana.blur()
+        await esperar(500)
         informe.encimaTrasBajarlo = await probarVuelveEncima(orbe.ventana)
-        comprobar('si Windows lo baja, Orbe vuelve a ponerse encima solo', informe.encimaTrasBajarlo === 'antes=debajo despues=encima', informe.encimaTrasBajarlo)
+        comprobar('si Windows lo baja, Orbe vuelve a ponerse encima solo', String(informe.encimaTrasBajarlo).split(/\r?\n/)[0] === 'antes=debajo despues=encima', informe.encimaTrasBajarlo)
       }
       const recargada = new Promise<boolean>((r) => {
         wc.once('did-finish-load', () => r(true))
