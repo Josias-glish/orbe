@@ -45,10 +45,17 @@ export class ServicioChat {
 
   constructor(
     private readonly proveedor: ProveedorChat,
-    private readonly emitir: (evento: EventoChat) => void,
+    private readonly emitirBase: (evento: EventoChat) => void,
     private readonly contador?: ContadorUso,
     private readonly cerebro?: OpcionesCerebro
   ) {}
+
+  /** Emite a la interfaz y deja en la consola cómo avanza y termina cada turno (sin contenido: solo herramienta, estado y motivo). */
+  private readonly emitir = (evento: EventoChat): void => {
+    const linea = lineaDiagnostico(evento)
+    if (linea) console.info(`[turno] ${new Date().toISOString()} ${linea}`)
+    this.emitirBase(evento)
+  }
 
   /** ¿Se puede empezar un turno con esta petición? No lo empieza: sirve para decidir antes de gastar contexto o memoria. */
   comprobar(peticion: unknown): { ok: true; peticion: PeticionChat } | { ok: false; error: ErrorOrbe } {
@@ -232,4 +239,22 @@ function validarPeticion(peticion: unknown): PeticionChat | null {
   const limpio = texto.trim()
   if (limpio.length === 0 || limpio.length > MAX_TEXTO) return null
   return { id, texto: limpio }
+}
+
+/** Una línea por evento relevante para diagnosticar turnos que se paran; null para el texto y lo demás. */
+export function lineaDiagnostico(e: EventoChat): string | null {
+  switch (e.tipo) {
+    case 'accion':
+      return `accion ${e.accion.herramienta} ${e.accion.estado}`
+    case 'confirmar':
+      return `espera tu respuesta: «${e.confirmacion.titulo}»`
+    case 'reintento':
+      return `reintento ${e.intento}/${e.maximo}`
+    case 'fin':
+      return `fin ${e.motivo}`
+    case 'error':
+      return `error ${e.error.codigo}: ${e.error.mensaje}`
+    default:
+      return null
+  }
 }
