@@ -311,7 +311,8 @@ Sin hacer del documento: preguntar «¿qué estás viendo?» si no hay título, 
 el grupo Ajustes → Compañero (se configura en el .env).
 
 **Borrador v2** (rama `borrador/orbe-v2`, worktree `../orbe-borrador`, sale de la 1.27.2; contratos y reparto en
-`docs/borrador-v2/CONTRATOS.md`; sin fusionar con main hasta que el usuario lo apruebe):
+`docs/borrador-v2/CONTRATOS.md`; **fusionado en main el 3-dic-2026** (PR #38 y #39) y publicado como **v1.28.0**,
+instalada por máquina en `C:\Program Files\Orbe` (`perMachine: true`). Lo nuevo sale en ramas `claude/<tema>` desde main):
 - **Router** (`main/router/`): cada mensaje pasa por Haiku (`pedirHaiku`, CLI, 10 s) con ~12 candidatos de
   `RegistroCapacidades.candidatos`; si falla o no hay CLI, `decidirPorReglas`. Devuelve `DecisionRouter` (6 modos de
   `shared/modos.ts`, skill, agente, delegar, segundoPlano). `ServicioChat` (4.º parámetro `OpcionesCerebro`) escribe
