@@ -1,6 +1,6 @@
 {
   "name": "orbe",
-  "version": "2.0.0",
+  "version": "1.28.0",
   "description": "Asistente de escritorio flotante con orbe de shaders y chat con Claude",
   "private": true,
   "main": "./out/main/index.js",

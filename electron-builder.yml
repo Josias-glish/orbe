@@ -58,7 +58,7 @@ win:
 nsis:
   artifactName: Orbe-Setup-${version}.${ext}
   oneClick: false
-  perMachine: false
+  perMachine: true  # 1.27.2 se instaló en Program Files: así la 1.28 la reemplaza en vez de instalarse aparte
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
