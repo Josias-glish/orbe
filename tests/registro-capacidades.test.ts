@@ -240,6 +240,6 @@ describe('skills incluidas en Orbe', () => {
     expect(cab.cuerpo).toMatch(/[Nn]unca envíes/)
     expect(readdirSync(join(raiz, 'resources', 'skills'))).not.toContain('mi-voz')
     const builder = readFileSync(join(raiz, 'electron-builder.yml'), 'utf8')
-    expect(builder).toMatch(/- from: resources\/skills\n\s+to: skills/)
+    expect(builder).toMatch(/- from: resources\/skills\r?\n\s+to: skills/) // \r?: el CI de Windows saca el .yml con CRLF
   })
 })
