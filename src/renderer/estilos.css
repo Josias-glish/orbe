@@ -1,13 +1,19 @@
 :root {
+  /* Oscuro siempre (v2): los controles nativos (select, barras) también se pintan oscuros. */
+  color-scheme: dark;
   --cian: #22d3ee;
   --violeta: #8b5cf6;
   --panel-fondo: rgba(14, 16, 34, 0.89);
   --panel-borde: rgba(139, 150, 255, 0.22);
   --texto: #e8eaff;
-  --texto-suave: #98a0c8;
+  /* AA (v2): #98a0c8 daba 3,9:1 sobre las tarjetas con escritorio claro detrás; este da 4,9:1. */
+  --texto-suave: #adb4d9;
   --superficie: rgba(255, 255, 255, 0.055);
   --linea: rgba(255, 255, 255, 0.08);
-  --error: #fb7185;
+  /* AA (v2): #fb7185 daba 3,7:1 en el peor fondo; este da 5,3:1. */
+  --error: #fda4af;
+  /* Borde de los campos de texto: 3:1 frente al panel (WCAG 1.4.11); --linea queda para separadores. */
+  --borde-control: rgba(255, 255, 255, 0.36);
   --caja-orbe: 150px;
   --mono: 'Cascadia Code', 'Cascadia Mono', Consolas, 'Courier New', monospace;
 }
@@ -172,7 +178,8 @@ input {
 .panel-titulo {
   font-weight: 650;
   letter-spacing: 0.02em;
-  background: linear-gradient(90deg, var(--cian), var(--violeta));
+  /* AA (v2): el degradado acababa en el violeta (3,3:1 con 14 px); estos dos extremos dan 6,9:1 y 5,4:1 en el peor fondo. */
+  background: linear-gradient(90deg, #67e8f9, #c4b5fd);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -189,6 +196,21 @@ input {
 }
 .chip-modelo[hidden] {
   display: none;
+}
+.chip-privado {
+  color: var(--cian);
+  border-color: currentColor;
+}
+.chip-actualizar {
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  color: #34d399;
+  border-color: currentColor;
+}
+.chip-actualizar:disabled {
+  cursor: default;
+  color: var(--texto-suave);
 }
 
 .boton-icono {
@@ -235,46 +257,6 @@ input {
   flex-direction: column;
   gap: 10px;
   user-select: text;
-}
-.mensajes::-webkit-scrollbar {
-  width: 8px;
-}
-.mensajes::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 8px;
-  border: 2px solid transparent;
-  background-clip: content-box;
-}
-.mensajes::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.26);
-  background-clip: content-box;
-}
-
-.vacio {
-  margin: auto;
-  text-align: center;
-  padding: 0 12px;
-}
-.vacio[hidden] {
-  display: none;
-}
-.vacio-titulo {
-  margin: 0 0 6px;
-  font-size: 17px;
-  font-weight: 600;
-}
-.vacio-ayuda {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--texto-suave);
-}
-kbd {
-  font-family: inherit;
-  font-size: 11px;
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: var(--superficie);
-  border: 1px solid var(--linea);
 }
 
 .msg {
@@ -357,19 +339,6 @@ kbd {
   font-weight: 400;
 }
 /* Barras de desplazamiento horizontales discretas (código y tablas anchas). */
-.contenido pre::-webkit-scrollbar,
-.contenido table::-webkit-scrollbar {
-  height: 8px;
-}
-.contenido pre::-webkit-scrollbar-track,
-.contenido table::-webkit-scrollbar-track {
-  background: transparent;
-}
-.contenido pre::-webkit-scrollbar-thumb,
-.contenido table::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 8px;
-}
 .contenido blockquote {
   margin: 0.5em 0;
   padding: 0.1em 0.8em;
@@ -702,7 +671,7 @@ kbd {
   padding: 8px 12px;
   resize: none;
   border-radius: 14px;
-  border: 1px solid var(--linea);
+  border: 1px solid var(--borde-control);
   background: var(--superficie);
   outline: none;
   user-select: text;
@@ -724,7 +693,8 @@ kbd {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  color: #fff;
+  /* AA (v2): el icono blanco daba 1,8:1 sobre el cian; oscuro da 4,4:1 en el violeta y 10:1 en el cian. */
+  color: #0e1022;
   background: linear-gradient(135deg, var(--cian), var(--violeta));
   cursor: pointer;
   transition:
@@ -925,15 +895,6 @@ kbd {
   overflow-wrap: anywhere;
   user-select: text;
 }
-.chip-vista-texto::-webkit-scrollbar {
-  width: 8px;
-}
-.chip-vista-texto::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 8px;
-  border: 2px solid transparent;
-  background-clip: content-box;
-}
 .chip-vista-nota {
   margin: 4px 0 0;
   font-size: 10.5px;
@@ -974,6 +935,21 @@ kbd {
   margin: 0;
   font-size: 12.5px;
   color: var(--texto-suave);
+  white-space: pre-line;
+  /* Un detalle largo (un plan, un encargo) se desplaza dentro: los botones siempre a la vista. */
+  max-height: min(34vh, 220px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+/* El revisor: tu orden y lo que conviene comprobar antes de permitir. */
+.confirmacion-revision {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--texto-suave);
+  opacity: 0.85;
+  white-space: pre-line;
+  border-left: 2px solid var(--cian);
+  padding-left: 8px;
 }
 .confirmacion-botones {
   display: flex;
@@ -1135,6 +1111,50 @@ kbd {
 }
 .potencia-menu {
   width: 270px;
+}
+.historial-menu {
+  width: 290px;
+  max-height: 60vh;
+}
+.historial-buscar {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--panel-borde);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font: inherit;
+}
+.historial-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.historial-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.historial-item:hover,
+.historial-item:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+}
+.historial-item-titulo {
+  font-size: 13px;
+}
+.historial-item-fecha {
+  font-size: 11px;
+  color: var(--texto-suave);
 }
 .potencia-cabecera {
   display: flex;
@@ -1447,15 +1467,6 @@ kbd {
 .ajustes-cuerpo > * {
   flex-shrink: 0;
 }
-.memoria-cuerpo::-webkit-scrollbar {
-  width: 8px;
-}
-.memoria-cuerpo::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 8px;
-  border: 2px solid transparent;
-  background-clip: content-box;
-}
 .memoria-cuerpo.apagada .memoria-lista {
   opacity: 0.5;
 }
@@ -1505,7 +1516,7 @@ kbd {
   font-size: 13px;
   line-height: 1.4;
   border-radius: 12px;
-  border: 1px solid var(--linea);
+  border: 1px solid var(--borde-control);
   background: var(--superficie);
   outline: none;
   resize: none;
@@ -1565,6 +1576,25 @@ kbd {
 }
 .memoria-error p:last-child {
   margin-bottom: 0;
+}
+
+.memoria-propuestas {
+  padding: 8px 10px;
+  font-size: 12.5px;
+  border-radius: 12px;
+  background: rgba(250, 204, 21, 0.08);
+  border: 1px solid rgba(250, 204, 21, 0.32);
+}
+.memoria-propuesta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+}
+.memoria-propuesta p {
+  flex: 1 1 100%;
+  margin: 0;
 }
 
 .memoria-lista {
@@ -1791,13 +1821,6 @@ kbd {
 .ajustes .memoria-campo {
   user-select: text;
 }
-#fijar-boton[aria-pressed='false'] {
-  opacity: 0.7;
-}
-#fijar-boton[aria-pressed='false'] svg {
-  transform: rotate(35deg);
-}
-
 /* ---- Texto de imagen (OCR en el equipo) ---- */
 .ocr-menu {
   top: auto;
@@ -1911,7 +1934,8 @@ kbd {
   border-radius: 10px;
   display: grid;
   place-items: center;
-  background: #f43f5e;
+  /* AA (v2): blanco sobre #f43f5e daba 3,7:1 con texto de 11 px; sobre #e11d48 da 4,7:1. */
+  background: #e11d48;
   color: #fff;
   font-size: 11px;
   font-weight: 700;
@@ -2367,6 +2391,11 @@ kbd {
 select.memoria-campo {
   background: rgba(10, 12, 28, 0.9);
 }
+/* La lista desplegada usa el mismo fondo oscuro (si no, Windows la pinta blanca). */
+select.memoria-campo option {
+  background: #0a0c1c;
+  color: var(--texto, #e8eaff);
+}
 .gestos-fila {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -2701,4 +2730,313 @@ select.memoria-campo {
 /* Lo que pasó a Configuración sigue en la barra (lo usan los menús), pero oculto de verdad. */
 .carril > button[hidden] {
   display: none;
+}
+
+/* Agentes trabajando: el botón del carril late suave. */
+#personaje-boton.agentes-trabajando {
+  color: var(--cian);
+  animation: agentes-latido 1.6s ease-in-out infinite;
+}
+@keyframes agentes-latido {
+  50% {
+    opacity: 0.55;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #personaje-boton.agentes-trabajando {
+    animation: none;
+  }
+}
+
+/* ---------- Barras de desplazamiento: el tono de Orbe (cian a violeta) en todas las partes ---------- */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(34, 211, 238, 0.55), rgba(139, 92, 246, 0.6));
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:horizontal {
+  background: linear-gradient(90deg, rgba(34, 211, 238, 0.55), rgba(139, 92, 246, 0.6));
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, var(--cian), var(--violeta));
+  background-clip: content-box;
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+
+/* ---------- Vista previa de un PDF creado por Orbe ---------- */
+.pdf-tarjeta {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--superficie);
+  border: 1px solid rgba(139, 92, 246, 0.35);
+}
+.pdf-hoja {
+  flex: none;
+  width: 110px;
+  padding: 0;
+  border: 1px solid var(--linea);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #fff;
+  cursor: zoom-in;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  transition: transform 0.15s ease;
+}
+.pdf-hoja:hover {
+  transform: translateY(-2px);
+}
+.pdf-hoja:focus-visible {
+  outline: 2px solid var(--cian);
+}
+.pdf-hoja img {
+  display: block;
+  width: 100%;
+}
+.pdf-sin-vista {
+  display: grid;
+  place-items: center;
+  height: 140px;
+  color: #c4b5fd; /* AA (v2): el violeta daba 3,3:1 sobre el panel */
+  font-weight: 700;
+}
+.pdf-lado {
+  min-width: 0;
+}
+.pdf-nombre {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  color: var(--texto);
+  overflow-wrap: anywhere;
+}
+.pdf-botones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pdf-hoja {
+    transition: none;
+  }
+}
+
+/* ---- Bocadillo del Compañero (Etapa 14): al otro lado del personaje, con la ventana plegada ---- */
+.bocadillo {
+  position: absolute;
+  width: 296px;
+  max-height: 140px;
+  padding: 10px 12px 8px;
+  border-radius: 14px;
+  border: 1px solid var(--panel-borde);
+  background: var(--panel-fondo);
+  color: var(--texto);
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  animation: bocadillo-entra 220ms ease-out;
+}
+.bocadillo[hidden],
+.expandido .bocadillo {
+  display: none;
+}
+.ancla-derecha .bocadillo {
+  right: 12px;
+}
+.ancla-izquierda .bocadillo {
+  left: 12px;
+}
+.ancla-abajo .bocadillo {
+  bottom: calc(var(--caja-orbe) - 6px);
+}
+.ancla-arriba .bocadillo {
+  top: calc(var(--caja-orbe) - 6px);
+}
+.bocadillo.pelicula {
+  font-size: 12px;
+  opacity: 0.92;
+}
+.bocadillo-texto {
+  margin: 0 0 8px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
+.bocadillo-acciones {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.bocadillo-acciones button {
+  border: 1px solid var(--linea);
+  border-radius: 8px;
+  background: var(--superficie);
+  color: var(--texto-suave);
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+.bocadillo-acciones button:hover {
+  color: var(--texto);
+  border-color: var(--cian);
+}
+.bocadillo-acciones button:focus-visible {
+  outline: 2px solid var(--cian);
+  outline-offset: 1px;
+}
+@keyframes bocadillo-entra {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bocadillo {
+    animation: none;
+  }
+}
+
+/* ---- Tutorial: recorrido guiado sobre el panel ---- */
+.tutorial {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: auto;
+}
+.tutorial.sin-foco {
+  background: rgba(5, 6, 20, 0.62);
+}
+/* El hueco iluminado: su sombra enorme oscurece todo lo demás. */
+.tutorial-foco {
+  position: absolute;
+  border-radius: 12px;
+  border: 2px solid var(--cian);
+  box-shadow: 0 0 0 9999px rgba(5, 6, 20, 0.62);
+  pointer-events: none;
+  transition:
+    left 220ms ease,
+    top 220ms ease,
+    width 220ms ease,
+    height 220ms ease;
+}
+.tutorial-bocadillo {
+  position: absolute;
+  width: min(290px, calc(100% - 24px));
+  padding: 14px 14px 12px;
+  border-radius: 14px;
+  background: rgba(20, 22, 46, 0.98);
+  border: 1px solid var(--panel-borde);
+  box-shadow: 0 10px 30px rgba(5, 6, 20, 0.6);
+  color: var(--texto);
+}
+.tutorial-bocadillo h3 {
+  margin: 0 0 6px;
+  font-size: 14.5px;
+  color: var(--cian);
+}
+.tutorial-bocadillo p {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.tutorial-pie {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tutorial-cuenta {
+  margin-right: auto;
+  font-size: 11.5px;
+  color: var(--texto-suave);
+}
+.tutorial-siguiente {
+  border-color: var(--cian);
+  color: var(--cian);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tutorial-foco {
+    transition: none;
+  }
+}
+
+/* === v2:conectores === */
+.conector-fila {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--linea);
+}
+.conector-nombre {
+  font-size: 13px;
+}
+.conector-desarrollador {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.conector-pasos {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.conector-estado {
+  font-size: 11px;
+  color: var(--texto-suave);
+}
+.conector-estado.configurado {
+  color: var(--cian);
+}
+/* === v2:interfaz === */
+/* Chip de la tarea en segundo plano (cabecera): cian mientras trabaja, ámbar si pide permiso, rosa si falló. */
+.chip-segundo-plano {
+  cursor: pointer;
+}
+.chip-segundo-plano[data-estado='trabajando'] {
+  color: var(--cian);
+}
+.chip-segundo-plano[data-estado='esperando_permiso'] {
+  color: #fbbf24;
+}
+.chip-segundo-plano[data-estado='fallida'] {
+  color: var(--error);
+}
+/* Etiqueta del modo que eligió Orbe para la respuesta: pequeña y discreta (borde y fondo tenues), pero el texto con
+   --texto-suave (4,9:1 en el peor fondo), sin bajar su opacidad. */
+.etiqueta-modo {
+  display: inline-block;
+  margin: 0 0 4px;
+  padding: 0 7px;
+  font-size: 10.5px;
+  line-height: 16px;
+  letter-spacing: 0.02em;
+  color: var(--texto-suave);
+  border: 1px solid rgba(173, 180, 217, 0.22);
+  border-radius: 999px;
+  background: rgba(173, 180, 217, 0.06);
+  user-select: none;
 }

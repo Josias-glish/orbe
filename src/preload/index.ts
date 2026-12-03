@@ -1,7 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   CANALES,
+  CANALES_CHROME, // v2:chrome
   type ApiOrbe,
+  type BocadilloCompanero,
+  type EstadoActualizacion,
   type EstadoVentana,
   type EventoChat,
   type ConfigVista,
@@ -10,8 +13,11 @@ import {
   type EventoPantalla,
   type OrdenApp,
   type PeticionConfig,
-  type ResultadoConfig
+  type ResultadoConfig,
+  type VistaSegundoPlano // v2:memoria
 } from '../shared/tipos'
+import { CANALES_SEGUNDO_PLANO } from '../shared/segundo-plano' // v2:memoria
+import { CANAL_MODO_TURNO, type AvisoModo } from '../shared/modos' // v2:interfaz
 
 /** Suscripción a un canal que devuelve la función para cancelarla. */
 function suscribir<T>(canal: string, cb: (valor: T) => void): () => void {
@@ -21,6 +27,7 @@ function suscribir<T>(canal: string, cb: (valor: T) => void): () => void {
 }
 
 const api: ApiOrbe = {
+  plataforma: process.platform,
   alternar: () => ipcRenderer.send(CANALES.alternar),
   ratonInteractivo: (dentro) => ipcRenderer.send(CANALES.ratonInteractivo, dentro === true),
   arrastreInicio: (x, y) => ipcRenderer.send(CANALES.arrastreInicio, x, y),
@@ -40,6 +47,13 @@ const api: ApiOrbe = {
   chatNueva: () => ipcRenderer.invoke(CANALES.chatNueva),
   potenciaInfo: () => ipcRenderer.invoke(CANALES.potenciaInfo),
   potenciaFijar: (nivel) => ipcRenderer.invoke(CANALES.potenciaFijar, nivel),
+  autoInfo: () => ipcRenderer.invoke(CANALES.autoInfo),
+  autoFijar: (activo) => ipcRenderer.invoke(CANALES.autoFijar, activo),
+  privadoInfo: () => ipcRenderer.invoke(CANALES.privadoInfo),
+  privadoFijar: (activo) => ipcRenderer.invoke(CANALES.privadoFijar, activo),
+  actualizacionEstado: () => ipcRenderer.invoke(CANALES.actualizacionEstado),
+  alActualizacion: (cb) => suscribir<EstadoActualizacion>(CANALES.actualizacionEvento, cb),
+  actualizacionInstalar: () => ipcRenderer.send(CANALES.actualizacionInstalar),
   chatPrecalentar: () => ipcRenderer.send(CANALES.chatPrecalentar),
   alEventoChat: (cb) => suscribir<EventoChat>(CANALES.chatEvento, cb),
 
@@ -51,7 +65,6 @@ const api: ApiOrbe = {
   pantallaFormula: (origen) => ipcRenderer.invoke(CANALES.pantallaFormula, origen),
   alEventoPantalla: (cb) => suscribir<EventoPantalla>(CANALES.pantallaEvento, cb),
   alOrdenApp: (cb) => suscribir<OrdenApp>(CANALES.appOrden, cb),
-  fijarPanel: (fijar) => ipcRenderer.invoke(CANALES.ventanaFijar, fijar),
   salirDeOrbe: () => ipcRenderer.invoke(CANALES.appSalir),
   configLeer: (): Promise<ConfigVista> => ipcRenderer.invoke(CANALES.configLeer),
   configGuardar: (peticion: PeticionConfig): Promise<ResultadoConfig> => ipcRenderer.invoke(CANALES.configGuardar, peticion),
@@ -82,12 +95,24 @@ const api: ApiOrbe = {
   fondoElegir: () => ipcRenderer.invoke(CANALES.fondoElegir),
 
   memoriaInicio: () => ipcRenderer.invoke(CANALES.memoriaInicio),
+  historialListar: () => ipcRenderer.invoke(CANALES.historialListar),
+  historialAbrir: (id) => ipcRenderer.invoke(CANALES.historialAbrir, id),
+  historialBuscar: (texto) => ipcRenderer.invoke(CANALES.historialBuscar, texto),
+  pdfVista: (ruta) => ipcRenderer.invoke(CANALES.pdfVista, ruta),
+  pdfAbrir: (ruta, modo) => ipcRenderer.invoke(CANALES.pdfAbrir, ruta, modo),
+  visionEstado: () => ipcRenderer.invoke(CANALES.visionEstado),
+  visionConsentir: () => ipcRenderer.invoke(CANALES.visionConsentir),
+  visionConsentirCompanero: () => ipcRenderer.invoke(CANALES.visionConsentirCompanero),
+  visionProbar: () => ipcRenderer.invoke(CANALES.visionProbar),
+  alCompanero: (cb) => suscribir<BocadilloCompanero>(CANALES.companeroComentario, cb),
+  companeroResponder: (id, accion) => ipcRenderer.send(CANALES.companeroResponder, id, accion),
   memoriaEstado: () => ipcRenderer.invoke(CANALES.memoriaEstado),
   memoriaGuardar: (texto, forzar) => ipcRenderer.invoke(CANALES.memoriaGuardar, texto, forzar),
   memoriaActualizar: (id, cambios, forzar) => ipcRenderer.invoke(CANALES.memoriaActualizar, id, cambios, forzar),
   memoriaBorrar: (id) => ipcRenderer.invoke(CANALES.memoriaBorrar, id),
   memoriaImportar: () => ipcRenderer.invoke(CANALES.memoriaImportar),
   memoriaActivar: (activa) => ipcRenderer.invoke(CANALES.memoriaActivar, activa),
+  memoriaPropuesta: (id, aceptar) => ipcRenderer.invoke(CANALES.memoriaPropuesta, id, aceptar),
   memoriaCarpeta: () => ipcRenderer.send(CANALES.memoriaCarpeta),
   memoriaVaciar: () => ipcRenderer.invoke(CANALES.memoriaVaciar),
 
@@ -96,8 +121,33 @@ const api: ApiOrbe = {
   cofreBorrar: (clave) => ipcRenderer.invoke(CANALES.cofreBorrar, clave),
   gmailConectar: () => ipcRenderer.invoke(CANALES.gmailConectar),
   gmailCancelar: () => ipcRenderer.send(CANALES.gmailCancelar),
+  // v2:conectores
+  conectoresVista: () => ipcRenderer.invoke(CANALES.conectoresVista),
+  conectoresDesarrollador: (activo) => ipcRenderer.invoke(CANALES.conectoresDesarrollador, activo),
+  conectorGuia: (id) => ipcRenderer.invoke(CANALES.conectoresGuia, id),
 
-  metricasLeer: (cuenta, actualizar) => ipcRenderer.invoke(CANALES.metricasLeer, cuenta, actualizar)
+  metricasLeer: (cuenta, actualizar) => ipcRenderer.invoke(CANALES.metricasLeer, cuenta, actualizar),
+
+  // v2:memoria
+  memoriaRecuperar: () => ipcRenderer.invoke(CANALES.memoriaRecuperar),
+  segundoPlanoEstado: () => ipcRenderer.invoke(CANALES_SEGUNDO_PLANO.estado),
+  segundoPlanoIniciar: (encargo, titulo) => ipcRenderer.invoke(CANALES_SEGUNDO_PLANO.iniciar, encargo, titulo),
+  segundoPlanoDetener: () => ipcRenderer.invoke(CANALES_SEGUNDO_PLANO.detener),
+  segundoPlanoVentana: (mostrar) => ipcRenderer.invoke(CANALES_SEGUNDO_PLANO.ventana, mostrar === true),
+  segundoPlanoResponder: (confirmacionId, permitir) => ipcRenderer.invoke(CANALES.segundoPlanoResponder, confirmacionId, permitir),
+  alSegundoPlano: (cb) => suscribir<VistaSegundoPlano>(CANALES_SEGUNDO_PLANO.evento, cb),
+  // v2:chrome
+  chromeEstado: () => ipcRenderer.invoke(CANALES_CHROME.estado),
+  chromeEmparejar: () => ipcRenderer.invoke(CANALES_CHROME.emparejar),
+  chromeOlvidar: () => ipcRenderer.invoke(CANALES_CHROME.olvidar),
+  chromeCarpeta: () => ipcRenderer.send(CANALES_CHROME.carpeta),
+  alPreguntaChrome: (cb) => suscribir<string>(CANALES_CHROME.pregunta, cb),
+  // fin v2:chrome
+  // v2:interfaz
+  disenoEstado: () => ipcRenderer.invoke(CANALES.disenoEstado),
+  disenoCargar: () => ipcRenderer.invoke(CANALES.disenoCargar),
+  disenoQuitar: () => ipcRenderer.invoke(CANALES.disenoQuitar),
+  alModo: (cb) => suscribir<AvisoModo>(CANAL_MODO_TURNO, cb)
 }
 
 contextBridge.exposeInMainWorld('orbe', api)

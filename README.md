@@ -1,6 +1,6 @@
 # Orbe
 
-Asistente de escritorio flotante para Windows 11. Un orbe fluido (shaders WebGL) siempre visible en una esquina que se abre como panel de chat con Claude y, solo cuando se lo pides, entiende lo que tienes en pantalla.
+Asistente de escritorio flotante para Windows 11 (y macOS, en pruebas). Un orbe fluido (shaders WebGL) siempre visible en una esquina que se abre como panel de chat con Claude y, solo cuando se lo pides, entiende lo que tienes en pantalla.
 
 > Versión 1.3: un **conejo en 3D** con 20 expresiones en sus gafas y sonidos (o el personaje dibujado con 20 diseños, o uno tuyo de Rive), avisos de Claude Code y otras herramientas, chat con Claude (o con otras IA, también Gemini de Google AI Studio), **texto de imágenes sin pantallazo** (OCR de Windows en tu equipo), **fórmulas y química resueltas desde una imagen** (con las fórmulas bien escritas), lectura de pantalla por texto y por captura, memoria, panel redimensionable, fondos, voz, bandeja del sistema, instalador de Windows y un **modo agente** que además de responder puede buscar en internet y abrir páginas y aplicaciones (ver «Modo agente»).
 
@@ -17,6 +17,21 @@ En la sección **Releases** del repositorio (o en «Artifacts» de cada ejecuci�
 - Se instala solo para tu usuario (sin permisos de administrador) y crea accesos directos.
 - Para configurarlo, crea el archivo `%APPDATA%\orbe\.env` (copia `.env.example` y cambia lo que quieras). Todo es opcional.
 - Para hablar con Claude necesitas el **CLI de Claude** con la sesión iniciada, o una API key (ver más abajo).
+
+### macOS (en pruebas, sin firmar)
+
+| Archivo | Qué es |
+|---|---|
+| `Orbe-<versión>-mac-arm64.dmg` | Para Mac con **Apple Silicon** (M1, M2, M3, M4…). Ábrelo y arrastra Orbe a Aplicaciones. |
+| `Orbe-<versión>-mac-x64.dmg` | Para Mac con **Intel**. |
+| `Orbe-<versión>-mac-<arq>.zip` | La app comprimida, por si el .dmg da problemas. |
+
+- Hace falta **macOS 12 o posterior** (lo exige Electron 44; no verificado en macOS 12).
+- La app **no está firmada ni notarizada** (eso exige una cuenta de Apple Developer de pago). La primera vez macOS dirá que no puede comprobarla: cierra el aviso, ve a **Ajustes del Sistema → Privacidad y seguridad**, baja hasta «Se bloqueó Orbe» y pulsa **Abrir igualmente** (https://support.apple.com/102445).
+- Permisos que pide (Ajustes del Sistema → Privacidad y seguridad): **Accesibilidad** (leer el texto de otras ventanas y el control del PC), **Grabación de pantalla** (capturas, «pc_mirar» y los ojos de visión) y **Micrófono** (dictado). Tras cada actualización, si algo deja de funcionar, desactiva y vuelve a activar Orbe en Accesibilidad: con firma ad hoc, macOS puede tratar cada versión como otra app.
+- Orbe vive en la **barra de menús** (arriba a la derecha) y no sale en el Dock. Los atajos son ⌘⇧Espacio (panel) y ⌘⇧⌥Espacio (leer pantalla). En el control del PC, Ctrl se pulsa como ⌘.
+- La configuración y los datos van en `~/Library/Application Support/orbe/` (el equivalente de `%APPDATA%\orbe`); el cofre cifra con el **Llavero de macOS**.
+- El texto de pantalla y el OCR los hace un ayudante nativo (`helper/mac/orbe-helper`, Swift: Accesibilidad y Vision, en el propio Mac). Para compilarlo en un Mac: `npm run dist:mac`.
 
 ## Bandeja del sistema
 Orbe deja un icono junto al reloj: clic para **mostrar u ocultar**, clic derecho para el menú (abrir el chat, nueva conversación, leer la pantalla, **Iniciar con Windows** —solo en la versión instalada— y **Salir**). Cerrar el panel no cierra Orbe: se sale desde ahí.
@@ -48,11 +63,14 @@ npm run probar-uia  # lee la ventana que pongas en primer plano y enseña lo que
 ```
 
 ## Controles
-- **Barra lateral** (a la izquierda del panel): **Chat**, **Tareas** (reloj), **Consumo** (gráfico), **Memoria** (libro) y **Personaje** (carita, con expresiones, gestos y actividad); abajo, **Voz** (altavoz), **Fondo** (imagen) y **Configuración** (controles deslizantes, organizada en grupos: Inteligencia, Personaje y avisos, Dictado, Voz, Identidad y Conectores). En la cabecera solo quedan la potencia, conversación nueva, la chincheta y cerrar.
+- **Tutorial**: la primera vez que abres el panel, Orbe te lo enseña paso a paso (oscurece el resto y marca cada botón;
+  flechas para avanzar, Esc para cerrar). Para repetirlo, escribe «tutorial» o pulsa «Ver el tutorial» en la configuración.
+- **Barra lateral** (a la izquierda del panel): **Chat**, **Tareas** (reloj), **Consumo** (gráfico), **Memoria** (libro) y **Personaje** (carita, con expresiones, gestos y actividad); abajo, **Voz** (altavoz), **Fondo** (imagen) y **Configuración** (controles deslizantes, organizada en grupos: Inteligencia, Personaje y avisos, Dictado, Voz, Identidad y Conectores). En la cabecera quedan el modo auto, «🔒 Privado», el historial, la potencia, conversación nueva y cerrar.
 - **Doble clic** en el personaje: abrir o cerrar el chat (también **Ctrl + Mayús + Espacio** o la bandeja). Un **clic** solo lo hace jugar (salta, saluda, baila…), así no se abre el chat por tocarlo sin querer. **Esc** cierra el panel.
 - **Solo se toca el centro del personaje**: en Windows y macOS, el resto de su cuadro (las esquinas y los lados transparentes) deja pasar los clics a lo que haya debajo, así no tapa pestañas ni botones de otras aplicaciones. Con el panel abierto, igual: solo el panel y el centro del personaje reciben el ratón.
 - **Arrastrar** el personaje desde su centro (o la cabecera del panel): moverlo. Recuerda su última posición.
 - **Ctrl + Mayús + Espacio**: abrir o cerrar el panel desde cualquier aplicación.
+- **Ctrl + Mayús + Retroceso**: **detener todo** lo que esté haciendo el agente.
 - **Ctrl + Mayús + Alt + Espacio**: **leer la pantalla**. Lee la ventana en la que estabas, abre el panel y deja lo leído listo para tu próximo mensaje.
 - El **ojo** junto al campo de texto hace lo mismo desde el panel.
 - El botón **[T]** lee el **texto de una imagen sin pantallazo** o **reconoce y resuelve una fórmula o una estructura química**: de la ventana que estabas usando, del portapapeles o de un archivo (ver «Texto de una imagen» y «Fórmulas»).
@@ -62,7 +80,7 @@ npm run probar-uia  # lee la ventana que pongas en primer plano y enseña lo que
 - El **altavoz** de la barra lateral abre el menú de **voz**: leer las respuestas en voz alta, «Estilo Jarvis», motor, voz, velocidad y tono.
 - El **micrófono** junto al campo de texto **dicta**: púlsalo, habla y vuelve a pulsarlo (máximo 60 s; **Esc** cancela). El texto se añade al campo para que lo revises; en el menú de voz puedes activar que se envíe solo.
 - El botón de los **controles deslizantes** abre la **configuración**: elegir quién responde (CLI de Claude, API de Anthropic u otra IA compatible con OpenAI), el dictado y la voz neuronal, sin tocar el `.env` a mano.
-- La **chincheta** fija el panel por encima de las demás ventanas (activada por defecto); soltada, otras ventanas pueden taparlo. La **X** cierra el panel y deja a Orbe en la esquina; para salir del todo, usa la bandeja o «Cerrar Orbe por completo» de la configuración.
+- El panel está **siempre por encima** de las demás ventanas. La **X** cierra el panel y deja a Orbe en la esquina; para salir del todo, usa la bandeja o «Cerrar Orbe por completo» de la configuración.
 - **Enter** envía el mensaje; **Mayús + Enter** hace un salto de línea.
 - El botón de enviar se convierte en **Detener** mientras Claude responde.
 - El lápiz de la cabecera empieza una **conversación nueva** (Claude olvida la anterior, y Orbe borra la que tenía guardada).
@@ -171,6 +189,15 @@ La pestaña **Métricas** (icono de tendencia) enseña, por cuenta (morfy y pers
 - **Informe semanal:** en Tareas hay una plantilla «Informe de crecimiento semanal» (lunes 08:00).
 - Requiere el permiso `instagram_manage_insights` en el token; sin él, la pestaña lo dice y enseña solo lo básico («me gusta» y comentarios).
 
+## Composio (cientos de apps por un solo conector)
+Orbe se conecta como cliente MCP a [Composio Connect](https://docs.composio.dev/docs/composio-connect.md) (Google Calendar, Notion, Slack, Trello, GitHub…).
+
+1. En [dashboard.composio.dev](https://dashboard.composio.dev) → **AI Clients**, copia tu clave «consumer» y pégala en **Configuración → Conectores → Composio**. Se guarda **cifrada en el cofre** y vale sin reiniciar.
+2. Pide en el chat «conecta Google Calendar por Composio»: Orbe te da un enlace y apruebas el acceso tú, en tu navegador.
+3. Úsalo hablando normal («¿qué tengo mañana en el calendario?»).
+
+Permisos (`reglas.json`): **leer** (ver, listar, buscar) es libre (`composio.leer`); **todo lo demás** (crear, enviar, publicar, borrar) pide permiso en ese momento (`composio.escribir`, que no se puede bajar de «preguntar»). Lo que devuelve Composio llega al modelo como **datos de terceros**. Ojo: si conectas Gmail en Composio, esa vía sí puede enviar correos tras tu permiso.
+
 ## Cómo habla con Claude
 Orbe usa un proveedor u otro según `ORBE_PROVEEDOR` (por defecto `auto`):
 
@@ -215,6 +242,24 @@ Los fondos que vienen en `resources/fondos/` (26 imágenes de Solo Leveling redu
 
 ## Memoria
 Orbe recuerda entre sesiones dos cosas: **lo que sabe de ti** y **la conversación que dejaste a medias**.
+
+**Historial del chat (reloj de la cabecera).** «Nueva conversación» ya no borra la actual: la guarda en `%APPDATA%\orbe\conversaciones\` (solo texto). El reloj las lista con su primera pregunta, fecha y número de mensajes, con un buscador por título; al elegir una se reabre y Orbe recibe su contexto con el siguiente mensaje. El buscador mira también dentro de los mensajes.
+
+**Buscar en lo guardado.** Una base local (SQLite, `%APPDATA%\orbe\data\<usuario>\orbe.db`) indexa conversaciones, recuerdos, métricas y contenido; los archivos siguen siendo la fuente. Pregunta «¿qué te dije de…?» y el agente lo busca con `buscar_memoria` y lo resume citando de dónde sale. Cada recuerdo nuevo guarda su origen (el chat de qué día, a mano o de Claude Code), visible en el gestor de memoria.
+
+**Memoria que se ordena sola.** Lo que lleva 90 días sin usarse pierde peso (solo viaja su resumen). Una vez al día Orbe busca recuerdos duplicados o caducados y te avisa; en el gestor eliges «Archivar» (va a `memoria\_archivo`, no se borra) o «Mantener». Las cifras que cambian se vuelven a consultar antes de usarlas.
+
+**Agentes con nombre.** En `%APPDATA%\orbegentes\` hay un archivo por agente («contenido», «correo», «investigador», «ventas»; añade los tuyos) con su rol, instrucciones, herramientas permitidas y modelo; `<nombre>.memoria.md` es su memoria y `_comun.md` lo que comparten. Con el proveedor `cli`, Atlas les encarga trabajo como subagentes del CLI de Claude, te dice a quién encargó qué y cada encargo sale en el panel. Ningún agente tiene más permisos que `reglas.json`.
+
+**Proactividad.** En Tareas eliges qué agente hace cada tarea y un máximo al día. Con `ORBE_PROACTIVO_MIN` (p. ej. 60), Orbe lee cada tanto `%APPDATA%\orbe\PROACTIVO.md` y hace lo que diga en segundo plano; si el archivo no pide nada, no gasta. Lo que no se pudo hacer con el PC apagado queda anotado y te avisa para hacerlo con «Ejecutar ya».
+
+**Investigar a fondo.** Con la lupa del chat (o «Investiga a fondo: …»), Orbe propone un plan de subtemas que apruebas; subagentes los investigan en paralelo y sale un informe con citas y un apartado «No verificado», guardado en `%APPDATA%\orbe\informes\` en Markdown y PDF (con vista previa en el chat). «Amplía el informe de X» lo retoma; «pásalo a PDF» convierte también resultados de ECC.
+
+**Activadores y agentes.** Una tarea puede hacerse «Cuando pase algo»: correo nuevo, comentarios nuevos en Instagram, un archivo nuevo en una carpeta o al encender el PC (Orbe mira cada 5 minutos). La plantilla «Vigilar un tema» te avisa solo de lo nuevo. Un agente puede dejarle un encargo a otro (`dejar_encargo`), y el botón **Agentes** de la barra lateral muestra quién trabaja y en qué. La barra queda: Chat, Agentes, Tareas, Métricas, Memoria y Configuración.
+
+**ECC para tareas concretas.** Con `ORBE_ECC=1` y el plugin ECC instalado en Claude Code, los planes de campaña, SEO, estudios de mercado, textos largos, voz de marca y código se encargan a ECC en una sesión aparte (`ecc_tarea`), sin las herramientas de Orbe y pidiendo permiso salvo en modo auto.
+
+**Skills y aprendizaje.** Tus skills son texto en `%APPDATA%\orbe\skills\<nombre>\SKILL.md` (sin código; nunca de terceros). Orbe solo ve su nombre y descripción y carga el texto cuando la tarea encaja. Si lo corriges, te propone guardarlo como recuerdo o skill, y al usar una skill puede proponerte mejorarla; nada se guarda sin tu «sí» (tampoco en modo auto) y la versión anterior queda como `anterior-<fecha>.md`.
 
 **Recuerdos.** Son notas en `%APPDATA%\orbe\memoria`, un `.md` por recuerdo y con el mismo formato que la memoria de Claude Code, así que puedes leerlas y editarlas con cualquier editor. Vienen de tres sitios:
 - **Importadas de la memoria de Claude.** La primera vez que arranca, Orbe trae las notas de Claude Code de este equipo (`~/.claude/projects/*/memory`: quién eres, tus gustos, tus proyectos) y te avisa una vez. Solo las lee, no toca nada de Claude. El perfil viaja entero; los proyectos y preferencias, resumidos en una línea (puedes marcar «texto completo» en cada uno). Se dejan fuera las notas de tipo `reference` (apuntes para Claude Code, no sobre ti) y cualquiera que parezca llevar una clave o un dato delicado. «Importar de Claude» repite la importación: actualiza lo que cambió allí, salvo lo que hayas editado aquí o borrado a propósito. La memoria de claude.ai (la web) no es accesible desde el equipo.
@@ -273,12 +318,48 @@ La imagen entera vive solo en memoria del proceso principal (caduca a los 5 minu
 - No puede leer ventanas de programas ejecutados como administrador (Windows lo impide), y algunas aplicaciones (juegos, ciertas apps de Electron con la accesibilidad apagada) no exponen su texto: en esos casos lo dice.
 - En navegadores basados en Chromium, la primera lectura puede tardar un instante mientras la página activa su accesibilidad.
 
+### Visión: los ojos del Compañero
+Opcional y apagada por defecto. Con `VISION_PROVIDER` en el `.env` (`claude-cli` usa tu suscripción con Haiku; también
+`ollama` solo en 127.0.0.1, `anthropic`, `openai`, `gemini` u `openrouter` con la **Clave de visión** del cofre),
+Orbe puede mirar **una ventana** sin pantallazo visible: no se oculta ni mueve nada, la imagen (768 px, JPEG) vive solo
+en memoria y al proveedor va solo la imagen y una instrucción fija. Vuelve un JSON validado (actividad, app, qué se ve);
+lo sensible vuelve vacío. Nunca mira bancos, gestores de contraseñas, ventanas privadas ni a Orbe, y descarta las
+imágenes negras (DRM). El permiso se pide **una sola vez** y vale aunque cambies de proveedor. Tope diario
+`VISION_MAX_DIA` (50) y caché por huella. Pruébalo en **Ajustes → Visión**.
+
+### Compañero (comenta lo que haces, en tu PC)
+Apagado por defecto (`ORBE_COMPANERO=1` lo enciende). Es un segundo cerebro, **Llama 3.2 en Ollama** y solo en
+`127.0.0.1` (`ORBE_LOCAL_URL`, `ORBE_LOCAL_MODELO`): no tiene herramientas, solo puede proponer un bocadillo junto al
+personaje con **[Profundizar]** (deja el tema escrito en el chat; lo envías tú), **[Esto no]** (no vuelve a comentar
+ese tipo de cosa en esa app) y **[✕]**. Cada `ORBE_COMPANERO_INTERVALO` s (20) mira la app y el título de la ventana;
+si cambiaste de actividad o llevas 3 min en lo mismo, le pregunta a Llama si vale la pena decir algo. Calla en
+llamadas, correo y mensajería, bancos y gestores de contraseñas, con el panel abierto y en las horas de
+`ORBE_COMPANERO_SILENCIO` (22:00-07:00); como mucho `ORBE_COMPANERO_MAX_HORA` (4) por hora, 10 min entre comentarios
+(15 viendo un vídeo) y el doble si ignoras dos seguidos; nunca repite. **Modo película**: con VLC, YouTube, Netflix…
+saca el título de la ventana, da datos de rodaje sin spoilers y el bocadillo se va antes. Con
+`ORBE_COMPANERO_PRIVACIDAD=equilibrada` comprueba **solo el título** de la obra en Wikipedia; con `estricta` (por
+defecto) no sale nada del PC. **`ORBE_COMPANERO_CEREBRO=haiku`** cambia Llama por Haiku con el CLI de Claude y tu
+suscripción (sin herramientas ni MCP): responde en pocos segundos en vez de casi un minuto, pero entonces la app, el
+título de la ventana y la web **sí salen a Anthropic** (la imagen de los ojos sigue necesitando su propio permiso). `ORBE_COMPANERO_VOZ=1` lo dice además en voz alta (nunca en modo película).
+
+**Ojos** (`ORBE_COMPANERO_OJOS=1`, opcional): usa la visión de arriba cuando cambias de actividad, con 2 min entre
+imágenes, nunca a batería y, con Ollama, solo si quedan 8 GB de RAM libres. Si `VISION_PROVIDER` está en la nube
+(también `claude-cli`), además hace falta `ORBE_COMPANERO_OJOS_NUBE=1` y un **segundo permiso** en Ajustes → Visión
+(«Permitir que el Compañero envíe capturas de mi pantalla a …»), que se vuelve a pedir si cambias de proveedor. Lo que
+ha dicho y lo que silenciaste se guarda en `companero.json`, en la carpeta de datos de Orbe.
+
+**🔒 Privado** (candado de la cabecera del chat): mientras está puesto, lo que escribes va solo a ese mismo Llama local,
+sin herramientas, sin internet y sin memoria (no se guarda ni viaja luego como «conversación anterior»). Cada cambio
+empieza una conversación nueva; Orbe arranca siempre sin él.
+
+Preparación: instala Ollama (https://ollama.com/download) y ejecuta `ollama pull llama3.2` (unos 2 GB).
+
 ### Errores
 Orbe traduce los fallos a mensajes claros, con un botón **Reintentar** cuando tiene sentido y los detalles técnicos plegados:
 sin conexión (el CLI reintenta hasta 10 veces durante minutos; Orbe se rinde tras 3), sesión de Claude sin iniciar, API key no válida, límite de uso (con la hora de reinicio si se conoce), servidores saturados, modelo inexistente, problemas de cuenta, respuesta rechazada por seguridad y tiempo de espera agotado. Si el lector de pantalla falla o no hay ninguna ventana que leer, también lo explica.
 
 ## Modo agente (buscar y abrir)
-Además de conversar, Orbe puede **actuar**: buscar en internet, abrir una página en tu navegador y abrir una aplicación por su nombre. Funciona con Claude por el **CLI** (tu sesión, sin clave) o por la **API**, y con servicios compatibles con OpenAI que admitan llamadas a funciones (si el tuyo no las admite, Orbe lo avisa y sigue solo conversando). Se apaga con `ORBE_AGENTE=0`.
+Además de conversar, Orbe puede **actuar**: buscar en internet y leer páginas enteras (con el CLI; `ORBE_DOMINIOS` limita qué dominios lee), **controlar el PC** (ver la ventana como lista numerada de elementos y pulsar, escribir, marcar o desplegar por accesibilidad; ratón y teclado reales solo de respaldo; «Muéstrame cómo» la señala para que lo hagas tú; borde naranja mientras actúa y se para en cuanto tocas el ratón, el teclado o Esc; nunca consolas, contraseñas, bancos ni pagos, y los botones con efecto siempre preguntan; permiso por app en `reglas.json`, p. ej. `pc_spotify.control`), abrir una página en tu navegador y abrir una aplicación por su nombre. Funciona con Claude por el **CLI** (tu sesión, sin clave) o por la **API**, y con servicios compatibles con OpenAI que admitan llamadas a funciones (si el tuyo no las admite, Orbe lo avisa y sigue solo conversando). Se apaga con `ORBE_AGENTE=0`.
 
 - **Qué hace hoy:** `buscar_web` (con el CLI y la API de Claude trae su propia búsqueda; con otros servicios hace falta un buscador, Tavily o SearXNG, ver `.env.example`), `abrir_url` y `abrir_aplicacion`. Cada acción sale como una línea en el chat con sus parámetros y su resultado, el orbe pasa al estado «actuando» y hay un botón **Detener** siempre a mano (en el panel, sobre el orbe plegado, en la bandeja y con Esc). Una tarea tiene un máximo de 15 pasos.
 - **Tres niveles:** lo *libre* (buscar, abrir una página o una aplicación de la lista); lo que *pide permiso* en una tarjeta con la acción exacta (lo irreversible, como enviar un formulario); y lo *prohibido*, que no se hace ni con permiso: contraseñas, datos de pago, compras, la configuración de Windows, consolas y scripts. Ante lo prohibido, Orbe se detiene y te pide que lo hagas tú.
@@ -286,7 +367,32 @@ Además de conversar, Orbe puede **actuar**: buscar en internet, abrir una pági
 - **Abrir páginas:** solo `http` y `https`, sin usuario ni contraseña en la dirección y sin llegar a este equipo ni a tu red local (salvo `ORBE_PERMITIR_LOCAL=1`). Solo las abre: el agente no ve la página.
 - **Abrir aplicaciones:** por el nombre del menú Inicio (se entienden «calculadora» y «calculator»). El agente solo da un nombre; la ruta con que se abre sale de tu menú Inicio, sin argumentos. Con `%APPDATA%\orbe\aplicaciones.json` pones tus propios nombres o escondes alguna: `{ "alias": { "navegador": "Google Chrome" }, "excluir": ["Nombre"] }`.
 - **Con el CLI de Claude** las herramientas viajan por un pequeño servidor local de Orbe (solo accesible desde tu equipo y con un secreto aleatorio); el CLI no puede usar nada más.
+- **Plan, revisor y resumen:** si una tarea necesita tres acciones o más, o alguna con permiso, Orbe te enseña primero el plan numerado y espera a que lo apruebes. Cada tarjeta de permiso recuerda tu orden y avisa si antes leyó algo de fuera (una web, Composio). Al terminar sale una línea con el resumen («3 acciones · 2 hechas · 1 no permitida»).
+- **Modo auto (el rayo de la cabecera del chat):** encendido, el agente hace todo sin preguntar —también enviar, publicar o borrar— salvo pagos y compras; contraseñas, bancos y consolas siguen bloqueados, y si una web trae órdenes vuelve a preguntarlo todo. Cambia al momento y se recuerda.
+- **Ver la página y la pantalla:** `ver_pagina` lee el texto de la web o ventana que tienes abierta; `pc_mirar` captura la ventana en memoria (nunca en disco) para apps sin accesibilidad como Blender, y el agente puede hacer clic sobre esa imagen. La imagen llega al modelo con el CLI y la API de Claude (no con servicios compatibles con OpenAI).
+- **Aplicaciones que tardan:** `abrir_aplicacion` espera hasta 10 s a que salga la ventana antes de contestar.
+- **Permitir en esta tarea:** en la tarjeta puedes aprobar un tipo de acción para el resto de la tarea. Enviar, publicar, responder, subir o borrar se aprueban siempre una a una.
+- **Detener todo y vigilante:** **Ctrl + Mayús + Retroceso** (o «Detener todo» en la bandeja) corta el chat y las tareas de fondo (`ORBE_ATAJO_PAUSA` lo cambia). Orbe se pausa solo y te pregunta si repite la misma acción tres veces o hace doce en un minuto; si una web trae órdenes, desde ahí todo pide permiso.
+- **Una sola bandeja de permisos:** lo que piden las tareas de fondo aparece también en la tarjeta del chat.
+- **Webs permitidas:** con `ORBE_DOMINIOS=wikipedia.org, gob.es` el agente solo abre esas webs y sus subdominios.
+- **Conversaciones largas:** con la API de Claude, la parte antigua se resume sola para no perder el hilo.
 - Está pendiente el navegador controlado (leer páginas, hacer clic y escribir), con sus confirmaciones.
+
+**Si Orbe deja de verse** (sigue abierto pero tapado por otra ventana o sin dibujarse): desde la 1.27.2 vuelve a
+ponerse encima solo en unos segundos; si no, «Salir» en el icono junto al reloj y ábrelo de nuevo. Tus datos no se
+tocan. Si no está tras **apagar el PC**, marca «Abrir al iniciar sesión» en ese mismo menú.
+
+## Actualizaciones
+La app instalada mira la última release de GitHub a los 30 s de arrancar y cada 6 h (API pública, sin cuenta). Si hay
+versión nueva, la descarga sola a la carpeta temporal y comprueba su **SHA-256** con la que publica GitHub (si no coincide,
+la borra). En la cabecera del chat se ve «Descargando 1.x… %» y luego **«Instalar 1.x»**; también sale una notificación
+y la opción en el icono de la bandeja. Al pulsarla, Orbe se cierra, el instalador corre en silencio y Orbe vuelve a
+abrirse. En Mac abre el .dmg; la versión portable solo avisa con el enlace. Los datos de `%APPDATA%/orbe` no se tocan.
+
+**La versión anterior se borra sola.** Si al instalar quedan dos copias (una «para todos los usuarios» en Archivos de
+programa y otra «solo para ti»), la nueva, a los 15 s de abrirse, desinstala en silencio la más antigua con su propio
+desinstalador. Para la de todos los usuarios, Windows pide permiso de administrador. Nunca quita la copia abierta ni
+una más nueva.
 
 ## Crear el instalador
 ```bash

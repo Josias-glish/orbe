@@ -37,6 +37,12 @@ export const PLANTILLAS: ReadonlyArray<{ titulo: string; instruccion: string; pr
     programa: { tipo: 'diaria', hora: '08:30' }
   },
   {
+    titulo: 'Vigilar un tema',
+    instruccion: 'Investiga las novedades sobre [tema] (noticias, lanzamientos, cambios). Resume solo lo nuevo, con enlaces a las fuentes.',
+    programa: { tipo: 'diaria', hora: '09:00' },
+    soloSiHayAlgo: true
+  },
+  {
     titulo: 'Vigilar un precio',
     instruccion: 'Mira el precio actual de [producto] en [tienda]. Avísame solo si ha bajado de [precio].',
     programa: { tipo: 'cada', minutos: 240 },
@@ -56,6 +62,13 @@ export const PLANTILLAS: ReadonlyArray<{ titulo: string; instruccion: string; pr
   }
 ]
 
+/** El primer permiso que espera una tarea de fondo: el panel lo enseña también en la tarjeta del chat (N8). */
+export interface PermisoTarea {
+  tareaId: string
+  tarea: string
+  permiso: NonNullable<EjecucionTarea['permiso']>
+}
+
 /**
  * Las tareas de fondo: lo que Orbe está haciendo ahora, lo que tiene programado y lo que ya terminó, como el perfil
  * de un agente «siempre encendido». Desde aquí se crean (ahora, una vez, cada día, ciertos días o cada cierto
@@ -72,7 +85,7 @@ export class VistaTareas {
   constructor(
     private readonly raiz: HTMLElement,
     private readonly alVolver: () => void,
-    private readonly alPendientes?: (n: number) => void
+    private readonly alPendientes?: (n: number, primero?: PermisoTarea) => void
   ) {
     window.orbe.alTareas(() => void this.cargar())
     void this.cargar()
@@ -105,7 +118,9 @@ export class VistaTareas {
   private async cargar(): Promise<void> {
     try {
       this.estado = await window.orbe.tareasEstado()
-      this.alPendientes?.(this.estado.tareas.filter((t) => t.ultima?.estado === 'esperando').length)
+      const esperando = this.estado.tareas.filter((t) => t.ultima?.estado === 'esperando')
+      const t = esperando.find((x) => x.ultima?.permiso)
+      this.alPendientes?.(esperando.length, t ? { tareaId: t.id, tarea: t.titulo, permiso: t.ultima!.permiso! } : undefined)
       if (this.visible) this.pintar()
     } catch {
       // sin estado no se pinta nada nuevo
@@ -228,6 +243,9 @@ export class VistaTareas {
       const acciones = el('div', 'tarea-acciones')
       acciones.append(
         boton('boton-memoria primario', 'Permitir', () => void this.hacer(() => window.orbe.tareasResponder(t.id, e.permiso!.confirmacionId, true))),
+        ...(e.permiso.porTarea
+          ? [boton('boton-memoria', 'En esta tarea', () => void this.hacer(() => window.orbe.tareasResponder(t.id, e.permiso!.confirmacionId, 'tarea')))]
+          : []),
         boton('boton-memoria', 'No', () => void this.hacer(() => window.orbe.tareasResponder(t.id, e.permiso!.confirmacionId, false)))
       )
       permiso.append(acciones)
@@ -246,6 +264,8 @@ export class VistaTareas {
     meta.append(el('span', undefined, describirPrograma(t.programa)))
     if (t.activa && t.proxima) meta.append(el('span', 'tarea-proxima', `Próxima: ${cuandoCorto(t.proxima)}`))
     if (t.soloSiHayAlgo) meta.append(el('span', undefined, 'Avisa solo si hay algo'))
+    if (t.agente) meta.append(el('span', undefined, `Agente «${t.agente}»`))
+    if (t.maxDia) meta.append(el('span', undefined, `Máx. ${t.maxDia} al día`))
     c.append(meta)
     // La última vez, en dos líneas; al pulsarla se abre entera.
     const ultima = t.historial.find((h) => h.fin !== null)
@@ -366,7 +386,16 @@ export class VistaTareas {
   }
 
   private aNueva(t: TareaVista): TareaNueva {
-    return { id: t.id, titulo: t.titulo, instruccion: t.instruccion, programa: t.programa, activa: t.activa, soloSiHayAlgo: t.soloSiHayAlgo }
+    return {
+      id: t.id,
+      titulo: t.titulo,
+      instruccion: t.instruccion,
+      programa: t.programa,
+      activa: t.activa,
+      soloSiHayAlgo: t.soloSiHayAlgo,
+      ...(t.agente ? { agente: t.agente } : {}),
+      ...(t.maxDia ? { maxDia: t.maxDia } : {})
+    }
   }
 
   private nueva(): void {
@@ -399,12 +428,36 @@ export class VistaTareas {
       ['una-vez', 'Una vez, más tarde'],
       ['diaria', 'Cada día'],
       ['semanal', 'Algunos días de la semana'],
-      ['cada', 'Cada cierto tiempo']
+      ['cada', 'Cada cierto tiempo'],
+      ['evento', 'Cuando pase algo']
     ] as const) {
       const o = el('option', undefined, texto)
       o.value = v
       tipo.append(o)
     }
+    // Activadores (P3).
+    const evento = el('select', 'memoria-campo')
+    for (const [v, texto] of [
+      ['correo', 'Llega un correo nuevo'],
+      ['instagram', 'Hay comentarios nuevos en Instagram'],
+      ['carpeta', 'Aparece un archivo en una carpeta'],
+      ['encender', 'Enciendo el PC']
+    ] as const) {
+      const o = el('option', undefined, texto)
+      o.value = v
+      evento.append(o)
+    }
+    evento.value = t.programa.tipo === 'evento' ? t.programa.evento : 'correo'
+    const carpeta = el('input', 'memoria-campo')
+    carpeta.placeholder = 'C:\\Users\\…\\Descargas'
+    carpeta.value = t.programa.tipo === 'evento' ? (t.programa.carpeta ?? '') : ''
+    const cuenta = el('select', 'memoria-campo')
+    for (const c of ['morfy', 'personal']) {
+      const o = el('option', undefined, c)
+      o.value = c
+      cuenta.append(o)
+    }
+    cuenta.value = t.programa.tipo === 'evento' && t.programa.cuenta === 'personal' ? 'personal' : 'morfy'
     tipo.value = t.programa.tipo
 
     const detalle = el('div', 'tareas-programa')
@@ -457,9 +510,30 @@ export class VistaTareas {
       if (tipo.value === 'diaria') detalle.append(etiqueta('A las', hora))
       if (tipo.value === 'semanal') detalle.append(dias, etiqueta('A las', hora))
       if (tipo.value === 'cada') detalle.append(etiqueta('Cada', minutos))
+      if (tipo.value === 'evento') {
+        detalle.append(etiqueta('Cuando', evento))
+        if (evento.value === 'carpeta') detalle.append(etiqueta('Carpeta', carpeta))
+        if (evento.value === 'instagram') detalle.append(etiqueta('Cuenta', cuenta))
+      }
     }
+    evento.addEventListener('change', () => pintarDetalle())
     tipo.addEventListener('change', pintarDetalle)
     pintarDetalle()
+
+    // Quién la hace (A3) y tope diario.
+    const agente = el('select', 'memoria-campo')
+    for (const n of ['', ...(this.estado?.agentes ?? [])]) {
+      const o = el('option', undefined, n ? `Agente «${n}»` : 'Orbe (sin agente)')
+      o.value = n
+      agente.append(o)
+    }
+    agente.value = t.agente ?? ''
+    const maxDia = el('input', 'memoria-campo')
+    maxDia.type = 'number'
+    maxDia.min = '1'
+    maxDia.max = '20'
+    maxDia.placeholder = 'Sin tope'
+    maxDia.value = t.maxDia ? String(t.maxDia) : ''
 
     const solo = el('label', 'memoria-opcion')
     const cajaSolo = el('input')
@@ -477,6 +551,14 @@ export class VistaTareas {
           return { tipo: 'semanal', hora: hora.value, dias: cajas.filter((c) => c.checked).map((c) => Number(c.value)) }
         case 'cada':
           return { tipo: 'cada', minutos: Number(minutos.value) }
+        case 'evento': {
+          const ev = evento.value as 'correo' | 'instagram' | 'carpeta' | 'encender'
+          return ev === 'carpeta'
+            ? { tipo: 'evento', evento: ev, carpeta: carpeta.value }
+            : ev === 'instagram'
+              ? { tipo: 'evento', evento: ev, cuenta: cuenta.value }
+              : { tipo: 'evento', evento: ev }
+        }
         default:
           return { tipo: 'ahora' }
       }
@@ -501,7 +583,9 @@ export class VistaTareas {
         instruccion: instruccion.value,
         programa: programa(),
         activa: t.activa ?? true,
-        soloSiHayAlgo: cajaSolo.checked
+        soloSiHayAlgo: cajaSolo.checked,
+        ...(agente.value ? { agente: agente.value } : {}),
+        ...(maxDia.value ? { maxDia: Number(maxDia.value) } : {})
       }
       void (async () => {
         await this.hacer(() => window.orbe.tareasGuardar(nueva))
@@ -512,7 +596,16 @@ export class VistaTareas {
         }
       })()
     })
-    form.append(etiqueta('Instrucción', instruccion), etiqueta('Nombre', titulo), etiqueta('Cuándo', tipo), detalle, solo, acciones)
+    form.append(
+      etiqueta('Instrucción', instruccion),
+      etiqueta('Nombre', titulo),
+      etiqueta('Cuándo', tipo),
+      detalle,
+      ...((this.estado?.agentes ?? []).length > 0 ? [etiqueta('Quién', agente)] : []),
+      etiqueta('Máximo al día', maxDia),
+      solo,
+      acciones
+    )
     form.append(
       el(
         'p',

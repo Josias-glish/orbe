@@ -35,36 +35,36 @@ describe('plantillaBandeja', () => {
       'Nueva conversación',
       'Leer la pantalla',
       '---',
-      'Iniciar con Windows',
+      'Abrir al iniciar sesión',
       'Salir'
     ])
   })
 
   it('sin la app instalada no ofrece iniciar con Windows', () => {
-    expect(etiquetas(plantillaBandeja(acciones(), estado({ inicioDisponible: false })))).not.toContain('Iniciar con Windows')
+    expect(etiquetas(plantillaBandeja(acciones(), estado({ inicioDisponible: false })))).not.toContain('Abrir al iniciar sesión')
   })
 
   it('la casilla refleja el estado y avisa al cambiarla', () => {
     const alCambiarInicio = vi.fn()
     const plantilla = plantillaBandeja(acciones(), estado({ iniciaConWindows: true, alCambiarInicio }))
-    const item = plantilla.find((i) => i.label === 'Iniciar con Windows')!
+    const item = plantilla.find((i) => i.label === 'Abrir al iniciar sesión')!
     expect(item.type).toBe('checkbox')
     expect(item.checked).toBe(true)
     ;(item.click as (i: { checked: boolean }) => void)({ checked: false })
     expect(alCambiarInicio).toHaveBeenCalledWith(false)
   })
 
-  it('solo ofrece «Detener acción» (arriba del todo) cuando hay una respuesta o tarea en curso', () => {
-    expect(etiquetas(plantillaBandeja(acciones(), estado()))).not.toContain('Detener acción')
+  it('solo ofrece «Detener todo» (arriba del todo) cuando hay una respuesta o tarea en curso', () => {
+    expect(etiquetas(plantillaBandeja(acciones(), estado()))).not.toContain('Detener todo')
     const conTurno = etiquetas(plantillaBandeja(acciones(), estado({ hayTurno: true })))
-    expect(conTurno.slice(0, 3)).toEqual(['Detener acción', '---', 'Ocultar Orbe'])
+    expect(conTurno.slice(0, 3)).toEqual(['Detener todo', '---', 'Ocultar Orbe'])
   })
 
   it('cada entrada lanza su acción', () => {
     const a = acciones()
     const plantilla = plantillaBandeja(a, estado({ hayTurno: true }))
     const pulsar = (etiqueta: string): void => (plantilla.find((i) => i.label === etiqueta)!.click as () => void)()
-    pulsar('Detener acción')
+    pulsar('Detener todo')
     pulsar('Ocultar Orbe')
     pulsar('Abrir el chat')
     pulsar('Nueva conversación')

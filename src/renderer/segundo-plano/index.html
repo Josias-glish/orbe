@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es" data-tema="oscuro">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://localhost:* http://localhost:*"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Orbe · segundo plano</title>
+  </head>
+  <body>
+    <main class="sp" aria-live="polite">
+      <header class="sp-cabecera">
+        <h1 id="sp-titulo">Sin tareas en segundo plano</h1>
+        <span id="sp-estado" class="sp-estado" data-estado="ninguna">—</span>
+      </header>
+      <section class="sp-bloque">
+        <h2>Encargo</h2>
+        <p id="sp-encargo" class="sp-texto">Cuando pidas algo «en segundo plano», sale aquí mientras sigues usando Orbe.</p>
+      </section>
+      <section id="sp-permiso" class="sp-bloque sp-permiso" hidden>
+        <h2>Necesita tu permiso</h2>
+        <p id="sp-permiso-titulo" class="sp-fuerte"></p>
+        <p id="sp-permiso-detalle" class="sp-texto"></p>
+        <div class="sp-botones">
+          <button id="sp-permitir" type="button" class="sp-boton primario">Permitir</button>
+          <button id="sp-por-tarea" type="button" class="sp-boton" hidden>En esta tarea</button>
+          <button id="sp-negar" type="button" class="sp-boton">No</button>
+        </div>
+      </section>
+      <section class="sp-bloque">
+        <h2>Progreso</h2>
+        <p id="sp-progreso" class="sp-texto">—</p>
+        <ol id="sp-acciones" class="sp-acciones"></ol>
+      </section>
+      <section id="sp-resultado-bloque" class="sp-bloque" hidden>
+        <h2>Resultado</h2>
+        <div id="sp-resultado" class="sp-texto sp-resultado"></div>
+      </section>
+      <footer class="sp-pie">
+        <span id="sp-tiempo" class="sp-tiempo"></span>
+        <button id="sp-detener" type="button" class="sp-boton peligro" disabled>Detener</button>
+      </footer>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

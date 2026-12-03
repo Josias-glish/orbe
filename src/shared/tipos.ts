@@ -1,5 +1,11 @@
+import type { AccionBocadillo, ComentarioCompanero } from './companero'
+import type { EstadoVision, ResultadoOjos } from './vision'
 import type { ConfigIdentidad } from './identidad'
 import type { EstadoCofre, ResultadoCofre } from './cofre'
+import type { TareaSegundoPlano } from './segundo-plano' // v2:memoria
+// v2:conectores
+import type { ResultadoGuia, VistaConectores } from './cofre'
+import type { AvisoModo } from './modos' // v2:interfaz
 /** Tipos y canales compartidos entre el proceso principal, el preload y la interfaz. */
 
 export type EstadoOrbe = 'reposo' | 'leyendo' | 'pensando' | 'respondiendo' | 'escuchando' | 'actuando'
@@ -29,6 +35,13 @@ export const CANALES = {
   chatConfirmar: 'chat:confirmar',
   potenciaInfo: 'potencia:info',
   potenciaFijar: 'potencia:fijar',
+  autoInfo: 'auto:info',
+  autoFijar: 'auto:fijar',
+  privadoInfo: 'privado:info',
+  privadoFijar: 'privado:fijar',
+  actualizacionEstado: 'actualizacion:estado',
+  actualizacionEvento: 'actualizacion:evento',
+  actualizacionInstalar: 'actualizacion:instalar',
   pantallaLeer: 'pantalla:leer',
   pantallaQuitar: 'pantalla:quitar',
   pantallaDescartar: 'pantalla:descartar',
@@ -44,7 +57,6 @@ export const CANALES = {
   configElegirRive: 'config:elegir-rive',
   appOrden: 'app:orden',
   appSalir: 'app:salir',
-  ventanaFijar: 'ventana:fijar',
   configLeer: 'config:leer',
   configGuardar: 'config:guardar',
   vozInfo: 'voz:info',
@@ -55,12 +67,24 @@ export const CANALES = {
   fondoAjustar: 'fondo:ajustar',
   fondoElegir: 'fondo:elegir',
   memoriaInicio: 'memoria:inicio',
+  historialListar: 'historial:listar',
+  historialAbrir: 'historial:abrir',
+  historialBuscar: 'historial:buscar',
+  pdfVista: 'pdf:vista',
+  pdfAbrir: 'pdf:abrir',
+  visionEstado: 'vision:estado',
+  visionConsentir: 'vision:consentir',
+  visionConsentirCompanero: 'vision:consentir-companero',
+  visionProbar: 'vision:probar',
+  companeroComentario: 'companero:comentario',
+  companeroResponder: 'companero:responder',
   memoriaEstado: 'memoria:estado',
   memoriaGuardar: 'memoria:guardar',
   memoriaActualizar: 'memoria:actualizar',
   memoriaBorrar: 'memoria:borrar',
   memoriaImportar: 'memoria:importar',
   memoriaActivar: 'memoria:activar',
+  memoriaPropuesta: 'memoria:propuesta',
   memoriaCarpeta: 'memoria:carpeta',
   memoriaVaciar: 'memoria:vaciar',
   usoResumen: 'uso:resumen',
@@ -80,10 +104,35 @@ export const CANALES = {
   // Gmail: abre el navegador para dar permiso; el permiso va del proceso principal al cofre, nunca a la interfaz.
   gmailConectar: 'gmail:conectar',
   gmailCancelar: 'gmail:cancelar',
+  // v2:conectores — Ajustes → Conectores: vista sin valores (como mucho ••••1234), interruptor y guía.
+  conectoresVista: 'conectores:vista',
+  conectoresDesarrollador: 'conectores:desarrollador',
+  conectoresGuia: 'conectores:guia',
   // Contenido: piezas para Instagram que se preparan en local (nada sale del equipo en esta etapa).
   // Métricas de Instagram (solo lectura).
-  metricasLeer: 'metricas:leer'
+  metricasLeer: 'metricas:leer',
+  // v2:memoria — deshacer el último borrado de la memoria (lo borrado está en `_archivo/`).
+  memoriaRecuperar: 'memoria:recuperar',
+  // v2:memoria — responder al permiso de la tarea en segundo plano desde su propia ventana.
+  segundoPlanoResponder: 'segundo-plano:responder',
+  // v2:interfaz — «Cargar tu diseño 3D» (Ajustes → Personaje): estado, elegir y copiar, y volver al conejo.
+  disenoEstado: 'personaje:diseno-estado',
+  disenoCargar: 'personaje:diseno-cargar',
+  disenoQuitar: 'personaje:diseno-quitar'
 } as const
+
+/** Versión nueva de Orbe: nada, bajando, lista para instalar, o solo aviso (portable o sin huella en GitHub). */
+export type EstadoActualizacion =
+  | { fase: 'nada' }
+  | { fase: 'descargando'; version: string; progreso: number }
+  | { fase: 'lista'; version: string }
+  | { fase: 'aviso'; version: string; pagina: string }
+
+/** Un comentario del Compañero y hacia dónde crece la ventana (el globo va al otro lado del personaje). */
+export interface BocadilloCompanero {
+  comentario: ComentarioCompanero
+  ancla: EstadoVentana['ancla']
+}
 
 export interface EstadoVentana {
   expandido: boolean
@@ -154,7 +203,14 @@ export interface ConfirmacionVista {
   peligrosa?: boolean
   etiquetaPermitir?: string
   etiquetaCancelar?: string
+  /** Ofrece «Permitir en esta tarea»: el mismo tipo de acción ya no se vuelve a preguntar hasta que termine (N6). */
+  porTarea?: boolean
+  /** Lo que el revisor quiere que compruebes antes de permitir (tu orden, si antes leyó contenido de fuera…). */
+  revision?: string
 }
+
+/** La respuesta a una tarjeta de permiso: sí, no, o sí para el resto de la tarea. */
+export type RespuestaPermiso = boolean | 'tarea'
 
 /** De dónde salió parte de una respuesta (una búsqueda web): se enseña como un enlace bajo el texto. */
 export interface FuenteVista {
@@ -280,21 +336,39 @@ export interface RecuerdoVista {
   cuerpo: string
   /** Lo trajo la importación desde la memoria de Claude, o lo escribió el usuario. */
   origen: 'claude' | 'usuario'
+  /** De qué conversación o acción salió (si se sabe). */
+  fuente?: string
   /** Se incluye en lo que Orbe sabe del usuario. */
   usar: boolean
   /** Se envía el texto completo; si no, solo el resumen. */
   completo: boolean
+  /** Lleva meses sin usarse: pierde peso (solo viaja su resumen). */
+  caducado?: boolean
   /** Cuánto ocupa en el prompt con su modo actual (0 si no se usa o no cabe). */
   caracteres: number
   modificado: string
 }
 
+/** Una propuesta de la consolidación: archivar un recuerdo duplicado o que lleva meses sin usarse. */
+export interface PropuestaLimpieza {
+  id: string
+  tipo: 'duplicado' | 'caducado'
+  /** El recuerdo que se archivaría. */
+  archivar: string
+  titulo: string
+  motivo: string
+}
+
 export interface EstadoMemoria {
   activa: boolean
   recuerdos: RecuerdoVista[]
+  /** Lo que la consolidación propone limpiar (nada se toca sin aceptarlo). */
+  propuestas: PropuestaLimpieza[]
   presupuesto: { usados: number; max: number; omitidos: number }
   carpeta: string
   hayConversacion: boolean
+  /** v2:memoria — lo último borrado (está en `_archivo/`): el gestor ofrece recuperarlo. */
+  recuperable?: { id: string; titulo: string }
 }
 
 export interface InformeImportacion {
@@ -315,6 +389,14 @@ export type AvisoMemoria = { tipo: 'guardado'; id: string; texto: string } | { t
 export interface MensajeGuardado {
   rol: 'usuario' | 'asistente'
   texto: string
+}
+
+/** Una conversación archivada del historial del chat. */
+export interface ConversacionArchivada {
+  id: string
+  titulo: string
+  actualizada: string
+  mensajes: number
 }
 
 export interface InicioMemoria {
@@ -394,7 +476,12 @@ export interface RecursosPersonaje {
   }
   /** Si se pidió Rive y no se pudo cargar, por qué (la interfaz usa el personaje dibujado). */
   aviso?: string
+  /** v2:interfaz — el modelo 3D es el diseño que cargó el usuario (si falla al dibujarse, se vuelve al conejo). */
+  propio?: boolean
 }
+
+/** v2:interfaz — resultado de «Cargar tu diseño 3D» (null en la API si se cancela el diálogo). */
+export type ResultadoDiseno3d = { ok: true } | { ok: false; error: string }
 
 // ---------------------------------------------------------------------------------------------
 // Actividad (conectores): lo que hacen otras herramientas, para verlo en el personaje
@@ -424,6 +511,8 @@ export type ProgramaTarea =
   /** 0 = domingo … 6 = sábado. */
   | { tipo: 'semanal'; dias: number[]; hora: string }
   | { tipo: 'cada'; minutos: number }
+  /** Activador (P3): se hace cuando pasa algo; `carpeta` para «archivo», `cuenta` para Instagram. */
+  | { tipo: 'evento'; evento: 'correo' | 'instagram' | 'carpeta' | 'encender'; carpeta?: string; cuenta?: string }
 
 export type EstadoEjecucion = 'en-curso' | 'esperando' | 'completada' | 'nada-nuevo' | 'error' | 'cancelada'
 
@@ -437,7 +526,7 @@ export interface EjecucionTarea {
   /** Lo que va haciendo (la última acción), mientras está en curso. */
   paso?: string
   /** Una acción que espera tu permiso. */
-  permiso?: { confirmacionId: string; titulo: string; detalle: string; peligrosa: boolean }
+  permiso?: { confirmacionId: string; titulo: string; detalle: string; peligrosa: boolean; porTarea?: boolean }
 }
 
 /** Una tarea de fondo al estilo de los agentes «siempre encendidos»: una instrucción que Orbe hace solo cuando toca. */
@@ -449,6 +538,10 @@ export interface TareaVista {
   activa: boolean
   /** Solo avisar si el resultado trae algo nuevo o importante (si no, queda como «nada nuevo» sin molestar). */
   soloSiHayAlgo: boolean
+  /** El agente con nombre que la hace (A3), si se eligió uno. */
+  agente?: string
+  /** Tope de ejecuciones automáticas por día (1–20); sin él, las que toquen. */
+  maxDia?: number
   creada: number
   /** Próxima vez que se hará (ms) o null si ya no toca más. */
   proxima: number | null
@@ -461,6 +554,8 @@ export interface EstadoTareas {
   tareas: TareaVista[]
   /** Hay un modelo configurado capaz de hacer tareas (si no, se explica por qué). */
   disponible: boolean
+  /** Los agentes con nombre a los que se puede encargar una tarea. */
+  agentes?: string[]
   motivo?: string
 }
 
@@ -472,6 +567,8 @@ export interface TareaNueva {
   programa: ProgramaTarea
   activa?: boolean
   soloSiHayAlgo?: boolean
+  agente?: string
+  maxDia?: number
 }
 
 /** Lo que gastó una llamada al modelo (o un turno entero, en el CLI). */
@@ -563,6 +660,8 @@ export type ResultadoConfig = { ok: true } | { ok: false; error: string }
 export type OrdenApp = 'nueva-conversacion'
 
 export interface ApiOrbe {
+  /** `process.platform` del proceso que muestra la interfaz ('win32', 'darwin'…): cambia textos y atajos. */
+  plataforma: string
   /** El puntero está sobre una zona que debe recibir el ratón (el centro del personaje o el panel abierto). */
   ratonInteractivo(dentro: boolean): void
   alternar(): void
@@ -581,11 +680,19 @@ export interface ApiOrbe {
   chatEnviar(peticion: PeticionChat): Promise<ResultadoEnvio>
   chatCancelar(id: string): void
   /** Responde a una confirmación del agente (Permitir o Cancelar). */
-  chatConfirmar(id: string, confirmacionId: string, permitir: boolean): void
+  chatConfirmar(id: string, confirmacionId: string, permitir: RespuestaPermiso): void
   chatNueva(): Promise<void>
   /** El marcador de potencia: el nivel actual del modelo y cuándo se aplica un cambio. */
   potenciaInfo(): Promise<InfoPotencia>
   potenciaFijar(nivel: NivelEsfuerzo): Promise<InfoPotencia>
+  /** El interruptor «Modo auto» del chat: el agente solo pide permiso para lo de seguridad. */
+  autoInfo(): Promise<boolean>
+  autoFijar(activo: boolean): Promise<boolean>
+  privadoInfo(): Promise<boolean>
+  privadoFijar(activo: boolean): Promise<boolean>
+  actualizacionEstado(): Promise<EstadoActualizacion>
+  alActualizacion(cb: (e: EstadoActualizacion) => void): () => void
+  actualizacionInstalar(): void
   chatPrecalentar(): void
   alEventoChat(cb: (evento: EventoChat) => void): () => void
 
@@ -607,7 +714,6 @@ export interface ApiOrbe {
   alEventoPantalla(cb: (evento: EventoPantalla) => void): () => void
   alOrdenApp(cb: (orden: OrdenApp) => void): () => void
   /** Fija el panel por encima de las demás ventanas (o lo suelta). Sin argumento, solo dice cómo está. */
-  fijarPanel(fijar?: boolean): Promise<boolean>
   salirDeOrbe(): Promise<void>
   configLeer(): Promise<ConfigVista>
   configGuardar(peticion: PeticionConfig): Promise<ResultadoConfig>
@@ -628,7 +734,7 @@ export interface ApiOrbe {
   tareasEjecutar(id: string): Promise<EstadoTareas>
   tareasCancelar(id: string): Promise<EstadoTareas>
   /** Responde a la petición de permiso de una tarea en curso. */
-  tareasResponder(id: string, confirmacionId: string, permitir: boolean): Promise<EstadoTareas>
+  tareasResponder(id: string, confirmacionId: string, permitir: RespuestaPermiso): Promise<EstadoTareas>
   alTareas(cb: () => void): () => void
   usoResumen(): Promise<ResumenUso>
   usoBorrar(): Promise<ResumenUso>
@@ -649,12 +755,30 @@ export interface ApiOrbe {
   fondoElegir(): Promise<EstadoFondo>
 
   memoriaInicio(): Promise<InicioMemoria>
+  /** El historial del chat: conversaciones archivadas al empezar una nueva. */
+  historialListar(): Promise<ConversacionArchivada[]>
+  /** Reabre una conversación del historial (archiva la actual); devuelve sus mensajes. */
+  historialAbrir(id: string): Promise<MensajeGuardado[] | null>
+  /** Ids de las conversaciones archivadas cuyo texto contiene lo buscado (búsqueda de texto completo). */
+  historialBuscar(texto: string): Promise<string[]>
+  /** Miniatura de un PDF que creó Orbe (informes o ECC); null si la ruta no es suya. */
+  pdfVista(ruta: string): Promise<{ nombre: string; miniatura: string | null } | null>
+  /** Ver el PDF en el visor de Orbe, abrirlo con la app de Windows o mostrarlo en su carpeta. */
+  pdfAbrir(ruta: string, modo: 'ver' | 'abrir' | 'carpeta'): Promise<void>
+  visionEstado(): Promise<EstadoVision | null>
+  visionConsentir(): Promise<EstadoVision | null>
+  visionConsentirCompanero(): Promise<EstadoVision | null>
+  visionProbar(): Promise<ResultadoOjos | null>
+  alCompanero(cb: (b: BocadilloCompanero) => void): () => void
+  companeroResponder(id: string, accion: AccionBocadillo): void
   memoriaEstado(): Promise<EstadoMemoria>
   memoriaGuardar(texto: string, forzar?: boolean): Promise<ResultadoMemoria>
   memoriaActualizar(id: string, cambios: CambiosRecuerdo, forzar?: boolean): Promise<ResultadoMemoria>
   memoriaBorrar(id: string): Promise<ResultadoMemoria>
   memoriaImportar(): Promise<{ informe: InformeImportacion; estado: EstadoMemoria }>
   memoriaActivar(activa: boolean): Promise<ResultadoMemoria>
+  /** Acepta (archiva) o descarta una propuesta de limpieza. */
+  memoriaPropuesta(id: string, aceptar: boolean): Promise<ResultadoMemoria>
   memoriaCarpeta(): void
   memoriaVaciar(): Promise<ResultadoMemoria>
 
@@ -667,10 +791,87 @@ export interface ApiOrbe {
   gmailConectar(): Promise<ResultadoCofre>
   /** Deja de esperar al navegador (la conexión en curso termina con «Conexión cancelada»). */
   gmailCancelar(): void
+  // v2:conectores
+  /** Los conectores visibles y sus secretos enmascarados en el proceso principal (nunca el valor). */
+  conectoresVista(): Promise<VistaConectores>
+  /** El interruptor «Modo desarrollador» (`ajustes.json` `desarrollador`). No borra ni desconecta nada. */
+  conectoresDesarrollador(activo: boolean): Promise<VistaConectores>
+  /** «Cómo configurarlo»: abre el enlace oficial del catálogo y devuelve los pasos. */
+  conectorGuia(id: string): Promise<ResultadoGuia>
 
   /** Métricas de una cuenta. Sin `actualizar`, lo último leído (si lo hay) sin llamar a Instagram. */
   metricasLeer(cuenta: CuentaIg, actualizar: boolean): Promise<ResultadoMetricas>
+
+  // v2:memoria
+  /** Deshace el último borrado de la memoria. */
+  memoriaRecuperar(): Promise<ResultadoMemoria>
+  /** La tarea en segundo plano en curso, o la última (con su permiso pendiente y sus acciones). */
+  segundoPlanoEstado(): Promise<VistaSegundoPlano | null>
+  segundoPlanoIniciar(encargo: string, titulo?: string): Promise<{ ok: true; id: string } | { ok: false; motivo: string }>
+  segundoPlanoDetener(): Promise<void>
+  /** Muestra (true) u oculta (false) la ventana del segundo plano. */
+  segundoPlanoVentana(mostrar: boolean): Promise<void>
+  segundoPlanoResponder(confirmacionId: string, permitir: RespuestaPermiso): Promise<void>
+  alSegundoPlano(cb: (t: VistaSegundoPlano) => void): () => void
+  // v2:chrome — Ajustes → Conectores → Chrome (emparejar la extensión). El token nunca pasa por la interfaz.
+  chromeEstado(): Promise<EstadoChromeVista>
+  /** Un código de 6 cifras de un solo uso (caduca a los 5 min) para escribirlo en la extensión. */
+  chromeEmparejar(): Promise<CodigoChromeVista>
+  chromeOlvidar(): Promise<EstadoChromeVista>
+  /** Abre en el Explorador la carpeta `extension-chrome` (la que se carga en chrome://extensions). */
+  chromeCarpeta(): void
+  /** El texto que manda «Preguntar a Orbe sobre esto»: el panel lo envía como un mensaje más. */
+  alPreguntaChrome(cb: (texto: string) => void): () => void
+  // fin v2:chrome
+  // v2:interfaz
+  /** ¿Hay un diseño 3D propio en uso (en vez del conejo)? */
+  disenoEstado(): Promise<{ propio: boolean }>
+  /** Abre el diálogo (.glb/.gltf), valida el archivo y lo copia a la carpeta de datos. null si se cancela. */
+  disenoCargar(): Promise<ResultadoDiseno3d | null>
+  /** Borra el diseño propio: vuelve el conejo. */
+  disenoQuitar(): Promise<void>
+  /** El modo que eligió el router para la respuesta en curso (lo manda el proceso principal antes de cada respuesta). */
+  alModo(cb: (aviso: AvisoModo) => void): () => void
 }
+
+/**
+ * v2:memoria — lo que ve la ventana del segundo plano: la tarea del contrato (`TareaSegundoPlano`) más el permiso que
+ * espera (para responderlo allí) y las últimas acciones que hizo.
+ */
+export interface VistaSegundoPlano extends TareaSegundoPlano {
+  permiso?: NonNullable<EjecucionTarea['permiso']>
+  /** Las últimas acciones (herramientas) que lanzó, de la más antigua a la más reciente. */
+  acciones: string[]
+}
+
+// v2:chrome
+export const CANALES_CHROME = {
+  estado: 'chrome:estado',
+  emparejar: 'chrome:emparejar',
+  olvidar: 'chrome:olvidar',
+  carpeta: 'chrome:carpeta',
+  /** main → interfaz: «Preguntar a Orbe sobre esto» desde Chrome (el mensaje ya lleva la página envuelta como dato). */
+  pregunta: 'chrome:pregunta'
+} as const
+
+export interface EstadoChromeVista {
+  /** El puente escucha en 127.0.0.1 (no lo hace en la prueba de humo o si el puerto está ocupado). */
+  activo: boolean
+  emparejada: boolean
+  conectada: boolean
+  puerto: number
+  /** La carpeta que se carga en chrome://extensions → «Cargar descomprimida». */
+  carpeta: string
+  /** El id que Chrome debe mostrar para la extensión (sale de la clave del manifest). */
+  idExtension: string
+}
+
+export interface CodigoChromeVista {
+  codigo: string
+  /** Fecha en ms en que deja de valer. */
+  caduca: number
+}
+// fin v2:chrome
 
 // ---------------------------------------------------------------------------------------------
 // Métricas

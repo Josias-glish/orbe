@@ -1,5 +1,6 @@
 import type { ManejadoresTurno } from '../chat/proveedor'
 import { crearNonce } from './envoltorio'
+import type { DefAgente } from '../agentes/perfiles'
 import { EjecutorHerramientas } from './ejecutor'
 import { Politica } from './politica'
 import type { Modo } from './reglas'
@@ -8,7 +9,7 @@ import type { RegistroHerramientas } from './registro'
 /** Lo que un proveedor necesita para funcionar como agente. */
 export interface OpcionesAgente {
   registro: RegistroHerramientas
-  /** Máximo de rondas de herramientas por tarea. */
+  /** Máximo de rondas de herramientas por tarea; `Infinity` = sin tope (por defecto desde el borrador v2). */
   maxPasos: number
   /** El usuario permitió llegar a localhost y redes privadas. */
   permitirLocal: boolean
@@ -22,11 +23,15 @@ export interface OpcionesAgente {
    * `cli`. Orbe no puede limitar cuántas hace; solo encenderla o apagarla.
    */
   busquedaCli?: boolean
+  /** Dominios permitidos para las herramientas web (ORBE_DOMINIOS); vacío o ausente, todos los públicos. */
+  dominios?: readonly string[]
+  /** Modo auto: solo se pide permiso para lo de seguridad. */
+  auto?: () => boolean
+  /** Agentes con nombre del usuario, ya traducidos para `--agents` (solo los usa el proveedor `cli`). */
+  agentes?: () => Record<string, DefAgente>
   /** Lee `reglas.json` al empezar cada tarea (así un cambio en el archivo vale sin reiniciar). */
   reglas?: () => Record<string, Modo>
 }
-
-export const PASOS_POR_DEFECTO = 15
 
 /** El agente solo se ofrece si hay algo que ofrecer: sin herramientas el chat sigue exactamente como antes. */
 export function agenteActivo(agente: OpcionesAgente | undefined): agente is OpcionesAgente {
@@ -46,12 +51,13 @@ export const NOMBRE_BUSCAR_WEB = 'buscar_web'
 export function crearEjecutor(agente: OpcionesAgente, senal: AbortSignal, m: ManejadoresTurno, ordenUsuario?: string): EjecutorHerramientas {
   return new EjecutorHerramientas({
     registro: agente.registro,
-    politica: new Politica({ reglas: agente.reglas?.(), ordenUsuario }),
+    politica: new Politica({ reglas: agente.reglas?.(), ordenUsuario, auto: agente.auto?.() }),
     senal,
     alAccion: (accion) => m.alAccion?.(accion),
     alFuentes: (fuentes) => m.alFuentes?.(fuentes),
     confirmar: m.confirmar,
     nonce: crearNonce(),
-    permitirLocal: agente.permitirLocal
+    permitirLocal: agente.permitirLocal,
+    dominios: agente.dominios
   })
 }

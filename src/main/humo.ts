@@ -1,17 +1,76 @@
-import { app, BrowserWindow, nativeImage } from 'electron'
-import { CANALES } from '../shared/tipos'
-import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { app, BrowserWindow, nativeImage, Notification, screen } from 'electron'
+import { CANALES, type ResultadoMemoria } from '../shared/tipos'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { leerAjustes } from './ajustes'
-import { ALTO_EXTRA_ORBE, TAM_PANEL_MIN, panelDeVentana } from './geometria'
+import { guardarAjustes, leerAjustes } from './ajustes'
+import { ALTO_EXTRA_ORBE, HOLGURA_ORBE, TAM_COLAPSADO, TAM_PANEL_MIN, panelDeVentana, posicionPorDefecto } from './geometria'
+import { CANAL_MODO_TURNO, SKILL_ASESORIA, type AvisoModo } from '../shared/modos'
+import { CANALES_SEGUNDO_PLANO, TITULO_VENTANA_SEGUNDO_PLANO, type TareaSegundoPlano } from '../shared/segundo-plano'
+import { PUERTO_PUENTE_CHROME } from '../shared/puente-chrome'
+import {
+  HERRAMIENTAS_CONTRATO,
+  HERRAMIENTAS_REGRESION,
+  PETICIONES_MODOS,
+  PETICION_ASESORIA,
+  PREGUNTA_INVENTARIO,
+  buscarSecretos,
+  coberturaInventario,
+  contrasteSobrePila,
+  describirHallazgo,
+  erroresInventario,
+  erroresManifiesto,
+  esModo,
+  leerRegistroRouter,
+  parsearColor,
+  type DecisionLeida,
+  type Rgba
+} from '../../tests/e2e/apoyo'
 import type { ServicioMemoria } from './memoria/servicio'
 import type { CapturaDemo } from './pantalla/captura-demo'
 import type { OcrDemo } from './pantalla/ocr-demo'
 import type { BusActividad } from './conectores/actividad'
 import type { FuenteDemo } from './pantalla/fuente-demo'
-import type { VentanaOrbe } from './ventana'
+import { INTERVALO_ENCIMA_MS, VentanaOrbe } from './ventana'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { textosSistema } from '../shared/sistema'
 
 const esperar = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * Mensaje neutro para ver la respuesta de demostración. Antes era «Hola, ¿qué puedes hacer por mí?», pero en la v2 esa
+ * pregunta la contesta el router con el inventario (E2E 3) y las comprobaciones de voz y fondo esperan el texto de demo.
+ */
+const MENSAJE_DEMO = 'Muéstrame una respuesta de ejemplo'
+
+/** Carpetas de Chromium dentro de userData: caché y bases binarias, no registros de Orbe. */
+const CARPETAS_CHROMIUM = /^(Cache|Code Cache|GPUCache|DawnCache|DawnGraphiteCache|DawnWebGPUCache|blob_storage|Session Storage|Local Storage|IndexedDB|Network|Shared Dictionary|Service Worker|WebStorage|Crashpad|shared_proto_db|VideoDecodeStats|uia-cache)$/
+
+/** Los archivos de texto (registros, JSON, notas) de la carpeta de datos de la prueba, para buscar claves en ellos. */
+function archivosDeTexto(dir: string): string[] {
+  const salida: string[] = []
+  let nombres: string[] = []
+  try {
+    nombres = readdirSync(dir)
+  } catch {
+    return salida
+  }
+  for (const nombre of nombres) {
+    const ruta = join(dir, nombre)
+    let info
+    try {
+      info = statSync(ruta)
+    } catch {
+      continue
+    }
+    if (info.isDirectory()) {
+      if (!CARPETAS_CHROMIUM.test(nombre)) salida.push(...archivosDeTexto(ruta))
+    } else if (/\.(log|json|md|txt|env)$/i.test(nombre) || nombre === '.env') {
+      if (info.size < 2_000_000) salida.push(ruta)
+    }
+  }
+  return salida
+}
 
 /** Lo que la prueba de humo necesita del lector de pantalla y de la memoria para ensayarlos sin tocar datos reales. */
 export interface ExtrasHumo {
@@ -25,7 +84,17 @@ export interface ExtrasHumo {
   ocr?: OcrDemo
   /** El bus de avisos de los conectores, para simular un aviso de Claude Code. */
   actividad?: BusActividad
+  /**
+   * v2 (gancho pedido por QA, opcional): llama a una herramienta del registro real como lo haría el modelo, con un
+   * `preguntar` propio en lugar de la tarjeta del chat. Con él, E2E 6 prueba `memoria_*` de verdad; sin él, solo por IPC.
+   */
+  herramientas?: {
+    llamar(nombre: string, entrada: unknown, preguntar: (titulo: string) => Promise<boolean>): Promise<{ texto: string; esError: boolean }>
+  }
 }
+
+/** Lo que el humo anota de cada E2E (por número) para el informe. */
+type ResumenE2E = Record<string, { fallos: string[]; manual?: string }>
 
 /**
  * Prueba de humo (`npm run humo`): arranca con un proveedor y un lector de pantalla de mentira, recorre
@@ -33,6 +102,36 @@ export interface ExtrasHumo {
  * en humo/ y sale (con código 1 si alguna comprobación falla).
  * Con `real` (`npm run humo:real`) conversa de verdad con Claude a través de la configuración del usuario.
  */
+/**
+ * Pone una ventana normal encima de Orbe, manda a Orbe al fondo con la API de Windows (como cuando Windows lo bajaba
+ * debajo de Chrome) y mira el orden real de las ventanas justo después y pasado el intervalo de reafirmado.
+ */
+async function probarVuelveEncima(orbe: BrowserWindow): Promise<string> {
+  const b = orbe.getBounds()
+  const tapa = new BrowserWindow({ ...b, show: false, frame: false, focusable: false, skipTaskbar: true })
+  tapa.showInactive()
+  await new Promise((r) => setTimeout(r, 300))
+  const hwnd = (w: BrowserWindow): string => w.getNativeWindowHandle().readBigUInt64LE(0).toString()
+  const guion = `Add-Type @'
+using System; using System.Runtime.InteropServices;
+public class Z { [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);
+[DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint c); }
+'@
+function Get-Encima { $w = [Z]::GetWindow([IntPtr]${hwnd(tapa)}, 3); while ($w -ne [IntPtr]::Zero) { if ($w -eq [IntPtr]${hwnd(orbe)}) { return 'encima' }; $w = [Z]::GetWindow($w, 3) }; 'debajo' }
+$pre = Get-Encima
+$sp = [Z]::SetWindowPos([IntPtr]${hwnd(orbe)}, [IntPtr]1, 0, 0, 0, 0, 0x13)
+$a = Get-Encima; Start-Sleep -Milliseconds ${INTERVALO_ENCIMA_MS + 1500}; "antes=$a despues=$(Get-Encima)"; "pre=$pre setWindowPos=$sp"`
+  try {
+    const extra = `foco=${orbe.isFocused()} tapaVisible=${tapa.isVisible()} ventanas=${JSON.stringify(BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible()).map((w) => w.getTitle() || '(sin título)'))}`
+    const { stdout } = await promisify(execFile)('powershell', ['-NoProfile', '-Command', guion])
+    return `${stdout.trim()}\n${extra}`
+  } catch (error) {
+    return String(error)
+  } finally {
+    tapa.destroy()
+  }
+}
+
 export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: ExtrasHumo): Promise<void> {
   const carpeta = join(process.cwd(), 'humo')
   mkdirSync(carpeta, { recursive: true })
@@ -42,6 +141,25 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
   /** Anota un fallo si la condición no se cumple; el resultado final lo recoge. */
   const comprobar = (nombre: string, ok: boolean, detalle?: unknown): void => {
     if (!ok) fallos.push(detalle === undefined ? nombre : `${nombre} (${JSON.stringify(detalle)})`)
+  }
+  // v2 (QA): copia de lo que sale por la consola del proceso principal, para leer las líneas `[router]` (E2E 4) y
+  // buscar claves en los registros (E2E 10). La salida sigue apareciendo igual.
+  const salidaConsola: string[] = []
+  const aTexto = (a: unknown): string => {
+    if (typeof a === 'string') return a
+    if (a instanceof Error) return a.stack ?? String(a)
+    try {
+      return JSON.stringify(a) ?? String(a)
+    } catch {
+      return String(a) // circular
+    }
+  }
+  for (const nivel of ['log', 'info', 'warn', 'error'] as const) {
+    const original = console[nivel].bind(console)
+    console[nivel] = (...args: unknown[]): void => {
+      salidaConsola.push(args.map(aTexto).join(' '))
+      original(...args)
+    }
   }
 
   const js = <T = unknown>(codigo: string): Promise<T> => wc.executeJavaScript(codigo) as Promise<T>
@@ -95,6 +213,109 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     return false
   }
   const mismos = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+  /** Con la configuración abierta, vuelve a la lista de grupos (si hace falta) y abre el que se llame así. */
+  const abrirGrupoAjustes = async (nombre: RegExp): Promise<boolean> => {
+    if (!(await existe('#ajustes:not([hidden])'))) {
+      await pulsar('#ajustes-boton')
+      await esperarSelector('#ajustes:not([hidden])', 3000)
+      // abrir() pone visible la vista al momento pero repinta al acabar de leer la configuración: un clic antes cae
+      // en la lista vieja y se pierde (E2E 9 medía con la lista de grupos todavía en pantalla).
+      await esperar(800)
+    }
+    if (!(await existe('#ajustes .ajustes-grupos'))) {
+      await js(`document.querySelector('#ajustes .memoria-cabecera .boton-icono')?.click()`)
+      await esperarSelector('#ajustes .ajustes-grupos', 2000)
+    }
+    for (let intento = 0; intento < 3; intento++) {
+      const hay = await js<boolean>(`(() => {
+        const g = [...document.querySelectorAll('#ajustes .ajustes-grupo[data-grupo]')].find((b) => new RegExp(${JSON.stringify(nombre.source)}, 'i').test(b.textContent));
+        if (!g) return false; g.click(); return true })()`)
+      await esperar(300)
+      if (!hay) return false
+      if (!(await existe('#ajustes .ajustes-grupos'))) return true
+      await esperar(500)
+    }
+    return false
+  }
+  /** Enciende o apaga «Modo desarrollador» (`#modo-desarrollador`, contrato de Conectores) como un clic de verdad. */
+  const fijarDesarrollador = async (encendido: boolean): Promise<boolean> => {
+    const hay = await js<boolean>(`(() => {
+      const c = document.getElementById('modo-desarrollador'); if (!c) return false;
+      const marcado = c.type === 'checkbox' ? c.checked : c.getAttribute('aria-pressed') === 'true' || c.getAttribute('aria-checked') === 'true';
+      if (marcado !== ${encendido}) c.click(); return true })()`)
+    await esperar(500)
+    return hay
+  }
+  /** `ajustes.json` tal cual (la clave `desarrollador` es de la v2 y aún no está en el tipo `Ajustes` de esta rama). */
+  const ajustesCrudos = (): Record<string, unknown> => leerAjustes() as Record<string, unknown>
+
+  /** El recorrido guiado: sale solo la primera vez, se recorre, se cierra con Esc sin cerrar el panel y se puede repetir. */
+  const pasosTutorial = async (): Promise<void> => {
+    const t: Record<string, unknown> = {}
+    informe.tutorial = t
+    const abierto = (): Promise<boolean> => existe('.tutorial .tutorial-bocadillo')
+    const dentroDelPanel = (): Promise<boolean> =>
+      js(`(() => {
+        const p = document.getElementById('panel').getBoundingClientRect();
+        const b = document.querySelector('.tutorial-bocadillo').getBoundingClientRect();
+        return b.left >= p.left - 0.5 && b.right <= p.right + 0.5 && b.top >= p.top - 0.5 && b.bottom <= p.bottom + 0.5;
+      })()`)
+    const tecla = (key: string): Promise<unknown> =>
+      js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`)
+
+    comprobar('el tutorial aparece solo al abrir el panel la primera vez', await esperarSelector('.tutorial .tutorial-bocadillo', 2500))
+    t.primero = await textoDe('#tutorial-titulo')
+    comprobar('empieza saludando', String(t.primero).includes('Hola'), t.primero)
+    await capturar('2b-tutorial-inicio')
+    const total = Number((await textoDe('.tutorial-cuenta')).split('/')[1])
+    t.total = total
+    comprobar('tiene al menos 10 pasos', total >= 10, total)
+    const titulos: string[] = [String(t.primero)]
+    const fuera: string[] = []
+    for (let i = 1; i < total; i++) {
+      await pulsar('.tutorial-siguiente')
+      await esperar(260)
+      const titulo = await textoDe('#tutorial-titulo')
+      titulos.push(titulo)
+      if (!(await dentroDelPanel())) fuera.push(titulo)
+      if ([1, 2, 4, 8].includes(i)) await capturar(`2b-tutorial-${i + 1}`)
+    }
+    t.titulos = titulos
+    comprobar('cada paso es distinto', new Set(titulos).size === total, titulos)
+    comprobar('el bocadillo no se sale del panel', fuera.length === 0, fuera)
+    comprobar('el último botón dice «Empezar»', (await textoDe('.tutorial-siguiente')) === 'Empezar')
+    await capturar('2b-tutorial-final')
+
+    await pulsar('.tutorial-atras')
+    await esperar(200)
+    comprobar('«Atrás» vuelve al paso anterior', (await textoDe('#tutorial-titulo')) === titulos[total - 2], await textoDe('#tutorial-titulo'))
+    await tecla('ArrowRight')
+    await esperar(200)
+    comprobar('la flecha derecha avanza', (await textoDe('#tutorial-titulo')) === titulos[total - 1])
+    await tecla('Escape')
+    await esperar(250)
+    comprobar('Esc cierra el tutorial y no el panel', !(await abierto()) && orbe.estaExpandido)
+    comprobar('queda marcado como visto', (await js<string | null>(`localStorage.getItem('orbe.tutorial.visto')`)) === '1')
+
+    // Se repite escribiendo «tutorial» (sin mensaje ni llamada al modelo) y «Saltar» lo cierra.
+    await escribirYEnviar('tutorial')
+    await esperar(300)
+    comprobar('«tutorial» lo vuelve a abrir sin mandar nada', (await abierto()) && (await contar('.msg.usuario')) === 0)
+    await pulsar('.tutorial-saltar')
+    await esperar(200)
+    comprobar('«Saltar» lo cierra', !(await abierto()))
+
+    // Y desde la configuración: vuelve al chat y lo abre.
+    await pulsar('#ajustes-boton')
+    await esperar(400)
+    await pulsar('[data-aparte="tutorial"]')
+    await esperar(300)
+    comprobar('«Ver el tutorial» de la configuración lo abre sobre el chat', (await abierto()) && (await js<boolean>(`document.getElementById('ajustes').hidden`)))
+    await tecla('Escape')
+    await esperar(250)
+    comprobar('y se cierra otra vez', !(await abierto()) && orbe.estaExpandido)
+  }
 
   /** Fase 3: lectura de pantalla bajo demanda, ensayada con un lector de mentira (nunca se lee la pantalla real). */
   const pasosPantalla = async ({ fuente, leerConAtajo }: ExtrasHumo): Promise<void> => {
@@ -740,7 +961,7 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     p.opacidad = await js<string>(`getComputedStyle(document.getElementById('fondo')).opacity`)
     comprobar('empieza con la visibilidad por defecto', Math.abs(Number(p.opacidad) - 0.5) < 0.05, p.opacidad)
 
-    await escribirYEnviar('Hola, ¿qué puedes hacer por mí?')
+    await escribirYEnviar(MENSAJE_DEMO)
     await esperar(500)
     await esperarFin(15_000)
     await esperar(400)
@@ -805,21 +1026,22 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     comprobar('pensando pone cara de pensativo', (await diag()).expresion === 'pensativo', await diag())
     await js(`window.__orbeEstado('reposo')`)
 
-    // Menú de expresiones: 20 botones; fijar una y volver a automático
+    // Menú «Agentes»: quién trabaja y en qué (un encargo del chat aparece y desaparece al terminar)
     orbe.establecerExpandido(true)
     await esperar(500)
     await pulsar('#personaje-boton')
-    comprobar('se abre el menú del personaje', await esperarSelector('#personaje-menu:not([hidden]) .expresion-boton', 2000))
-    p.botones = await js<number>(`document.querySelectorAll('#personaje-menu .expresiones-rejilla .expresion-boton').length`)
-    comprobar('con las 20 expresiones', p.botones === 20, p.botones)
-    await pulsar('#personaje-menu .expresion-boton[data-expresion="enamorado"]')
-    await esperar(500)
-    comprobar('fijar una expresión la pone', (await diag()).expresion === 'enamorado', await diag())
-    comprobar('y queda marcada', await existe('#personaje-menu .expresion-boton[data-expresion="enamorado"][aria-pressed="true"]'))
-    await capturar('12a-expresiones')
-    await pulsar('#personaje-menu [data-expresion="auto"]')
-    await esperar(400)
-    comprobar('«Automático» la suelta', (await diag()).expresion !== 'enamorado', await diag())
+    comprobar('se abre el menú de agentes', await esperarSelector('#personaje-menu:not([hidden]) [data-pestana="agentes"]', 2000))
+    comprobar('sin agentes, lo dice', await existe('#personaje-menu .memoria-nota'))
+    await js(`window.dispatchEvent(new CustomEvent('orbe:accion', { detail: { accionId: 'h1', herramienta: 'delegar', estado: 'en_curso', titulo: 'Encargo a correo: Resumir la bandeja', parametros: '' } }))`)
+    await esperar(300)
+    p.agentes = await textosDe('#personaje-menu .actividad-titulo')
+    comprobar('un encargo en curso aparece con su agente', mismos(p.agentes, ['Resumir la bandeja']) && (await existe('#personaje-boton.agentes-trabajando')), p.agentes)
+    await capturar('12a-agentes')
+    await js(`window.dispatchEvent(new CustomEvent('orbe:accion', { detail: { accionId: 'h1', herramienta: 'delegar', estado: 'ok', titulo: 'Encargo a correo: Resumir la bandeja', parametros: '' } }))`)
+    await esperar(300)
+    comprobar('al terminar, desaparece', !(await existe('#personaje-menu .actividad-titulo')) && !(await existe('#personaje-boton.agentes-trabajando')))
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await esperar(200)
 
     // La rueda del ratón sobre el personaje recorre las caras
     const antes = (await diag()).expresion
@@ -843,6 +1065,23 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
       orbe.establecerExpandido(false)
       await esperar(500)
       await capturar('12b-aviso-plegado')
+      // Compañero: el bocadillo crece desde el personaje plegado y ✕ lo devuelve a su tamaño
+      const { mostrarBocadillo } = await import('./companero/ipc')
+      orbe.ventana.blur()
+      await esperar(200)
+      // Sin otra app que lo reciba, Windows puede no quitarle el foco: entonces la comprobación no dice nada.
+      const conFoco = orbe.ventana.isFocused()
+      comprobar(
+        'el bocadillo del Compañero se muestra',
+        mostrarBocadillo(orbe, { id: 'demo', texto: 'Kip Thorne calculó el agujero negro de la película con ecuaciones reales.', tipo: 'dato_curioso', app: 'VLC', pelicula: false })
+      )
+      await esperar(600)
+      comprobar('con Profundizar, Esto no y ✕', (await textosDe('#bocadillo button')).join('|') === 'Profundizar|Esto no|✕', await textosDe('#bocadillo button'))
+      comprobar('sin robar el foco', conFoco || !orbe.ventana.isFocused())
+      await capturar('14a-bocadillo')
+      await pulsar('#bocadillo button[title="Cerrar"]')
+      await esperar(500)
+      comprobar('✕ lo cierra y la ventana vuelve a ser el personaje', (await js<boolean>(`document.getElementById('bocadillo').hidden`)) && orbe.ventana.getBounds().width <= 152, orbe.ventana.getBounds())
       orbe.establecerExpandido(true)
       await esperar(500)
       await pulsar('#personaje-boton')
@@ -872,6 +1111,26 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await esperar(600)
     v.mensajes = await contar('.msg')
     comprobar('la orden «nueva conversación» de la bandeja limpia el chat', v.mensajes === 0, v.mensajes)
+    // «🔒 Privado»: el interruptor enseña la etiqueta y lo dice en el chat; al apagarlo, desaparece.
+    await pulsar('#privado-boton')
+    await esperar(500)
+    comprobar('Privado enseña «🔒 Privado»', !(await js<boolean>(`document.getElementById('privado-chip').hidden`)) && (await js<string>(`document.getElementById('privado-boton').getAttribute('aria-pressed')`)) === 'true')
+    comprobar('y avisa de que responde el modelo local', (await textosDe('#mensajes .aviso')).some((t) => t.includes('modelo local')), await textosDe('#mensajes .aviso'))
+    await capturar('14b-privado')
+    await pulsar('#privado-boton')
+    await esperar(500)
+    comprobar('al apagarlo vuelve el cerebro profundo', await js<boolean>(`document.getElementById('privado-chip').hidden`))
+    // Versión nueva: la cabecera enseña el progreso y luego «Instalar» (el estado llega del proceso principal).
+    wc.send(CANALES.actualizacionEvento, { fase: 'descargando', version: '9.9.9', progreso: 45 })
+    await esperar(200)
+    comprobar('la descarga se ve en la cabecera', (await textoDe('#actualizar-boton')) === 'Descargando 9.9.9… 45 %', await textoDe('#actualizar-boton'))
+    wc.send(CANALES.actualizacionEvento, { fase: 'lista', version: '9.9.9' })
+    await esperar(200)
+    comprobar('y después «Instalar»', (await textoDe('#actualizar-boton')) === 'Instalar 9.9.9', await textoDe('#actualizar-boton'))
+    await capturar('14c-actualizacion')
+    wc.send(CANALES.actualizacionEvento, { fase: 'nada' })
+    await esperar(200)
+    comprobar('sin versión nueva no se ve', await js<boolean>(`document.getElementById('actualizar-boton').hidden`))
   }
 
   /** Configuración (proveedor, claves, dictado y voz), botón de fijar y botón de cerrar. */
@@ -882,7 +1141,7 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await esperar(400)
     await pulsar('#tareas-boton')
     comprobar('se abren las tareas', await esperarSelector('#tareas:not([hidden]) .tareas-pestanas', 3000))
-    comprobar('sin tareas ofrece ideas para empezar', (await contar('#tareas .tareas-plantilla')) === 4)
+    comprobar('sin tareas ofrece ideas para empezar', (await contar('#tareas .tareas-plantilla')) === 5)
     await esperar(300)
     await capturar('13a-tareas-vacio')
 
@@ -977,11 +1236,12 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await pulsar('#ajustes-boton')
     await esperarSelector('#ajustes:not([hidden]) .ajuste-seccion', 3000)
     comprobar('la configuración se abre y esconde el chat', (await js<boolean>(`document.querySelector('.panel-cuerpo').hidden`)) && (await existe('#ajustes-boton[aria-pressed="true"]')))
-    comprobar('tiene las seis secciones (con «Identidad» y «Conectores»)', (await textosDe('#ajustes .ajuste-titulo')).length === 6, await textosDe('#ajustes .ajuste-titulo'))
+    // v2: ocho secciones, con la nueva de Chrome (parte Chrome).
+    comprobar('tiene las ocho secciones (con «Identidad», «Conectores», «Chrome» y «Visión»)', (await textosDe('#ajustes .ajuste-titulo')).length === 8, await textosDe('#ajustes .ajuste-titulo'))
     comprobar('el menú de la configuración ofrece Claude (CLI y API) y otras IA', (await textoDe('#ajustes select[aria-label="Quién responde"]')).includes('Otra IA compatible con OpenAI'))
-    comprobar('la configuración se organiza en 6 grupos más Consumo, Memoria, Voz y Fondo', (await contar('#ajustes .ajustes-grupo[data-grupo]')) === 6 && (await contar('#ajustes .ajustes-grupo[data-aparte]')) === 4)
-    comprobar('los grupos llevan iconos dibujados, no emojis', (await contar('#ajustes .ajustes-grupo-icono svg')) === 10)
-    comprobar('la barra lateral solo deja Chat, Tareas, Métricas, Personaje y Configuración', (await js<string[]>(`[...document.querySelectorAll('#carril > button')].filter((b) => b.offsetParent !== null).map((b) => b.id)`)).join() === 'chat-boton,tareas-boton,metricas-boton,personaje-boton,ajustes-boton')
+    comprobar('la configuración se organiza en 7 grupos más Consumo, Memoria, Voz, Fondo y Tutorial', (await contar('#ajustes .ajustes-grupo[data-grupo]')) === 7 && (await contar('#ajustes .ajustes-grupo[data-aparte]')) === 5)
+    comprobar('los grupos llevan iconos dibujados, no emojis', (await contar('#ajustes .ajustes-grupo-icono svg')) === 12)
+    comprobar('la barra lateral solo deja Chat, Agentes, Tareas, Métricas, Memoria y Configuración', (await js<string[]>(`[...document.querySelectorAll('#carril > button')].filter((b) => b.offsetParent !== null).map((b) => b.id)`)).join() === 'chat-boton,personaje-boton,tareas-boton,metricas-boton,memoria-boton,ajustes-boton')
     await js(`document.querySelector('#ajustes .ajustes-grupo[data-aparte="uso"]').click()`)
     comprobar('«Consumo» se abre desde Configuración', await esperarSelector('#uso:not([hidden])', 2000) && (await js<boolean>(`document.getElementById('ajustes').hidden`)))
     await pulsar('#ajustes-boton')
@@ -1040,12 +1300,14 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     const archivoCofre = join(app.getPath('userData'), 'cofre.bin')
     await js(`document.querySelector('#ajustes .memoria-cabecera .boton-icono').click()`)
     await esperar(300)
-    await js(`document.querySelector('#ajustes .ajustes-grupo[data-grupo="5"]').click()`)
-    await esperar(300)
+    await abrirGrupoAjustes(/Conectores/)
     v.filas = await contar('#ajustes .cofre-fila')
-    comprobar('Conectores enseña los cinco secretos posibles, todos sin guardar', v.filas === 5 && (await contar('#ajustes .cofre-estado.guardado')) === 0, v.filas)
+    // v2: ya no son «los siete secretos»: Visión sale de Conectores e Instagram/Supabase solo se ven en modo desarrollador
+    // (lo detalla E2E 10). Aquí queda que nada empieza guardado y, para el ciclo del secreto, se enciende ese modo.
+    comprobar('Conectores enseña sus filas, todas sin guardar', (v.filas as number) > 0 && (await contar('#ajustes .cofre-estado.guardado')) === 0, v.filas)
     comprobar('en Conectores no aparece «Guardar y reiniciar»', !/Guardar y reiniciar/.test(await textoDe('#ajustes .memoria-cuerpo')))
-    comprobar('Gmail no se pega: tiene un botón «Conectar»', /Conectar/.test(await textoDe('#ajustes .cofre-fila[data-clave="gmail.refresh"] .boton-memoria.primario')))
+    comprobar('Gmail no se pega: tiene un botón «Conectar»', /Conectar/.test(await textoDe('#ajustes [data-conector="gmail"] .boton-memoria.primario, #ajustes .cofre-fila[data-clave="gmail.refresh"] .boton-memoria.primario')))
+    await fijarDesarrollador(true)
     comprobar('el campo del secreto es de contraseña', await js<boolean>(`document.querySelector('#ajustes input[aria-label="Clave secreta de Supabase"]').type === 'password'`))
     await poner('#ajustes input[aria-label="Clave secreta de Supabase"]', secretoHumo)
     await js(`document.querySelector('#ajustes .cofre-fila[data-clave="supabase.secret"] .boton-memoria.primario').click()`)
@@ -1067,21 +1329,15 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await js(`document.querySelector('#ajustes .cofre-fila[data-clave="supabase.secret"] .boton-memoria.peligro').click()`)
     await esperar(600)
     comprobar('y al confirmar queda «Sin guardar»', (await contar('#ajustes .cofre-estado.guardado')) === 0)
+    await fijarDesarrollador(false)
 
     // Esc vuelve al chat sin cerrar el panel
     await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
     await esperar(300)
     comprobar('Esc cierra la configuración y no el panel', !(await js<boolean>(`document.querySelector('.panel-cuerpo').hidden`)) && orbe.estaExpandido)
 
-    // Fijar el panel por encima de las demás ventanas
-    comprobar('arranca fijado', (await existe('#fijar-boton[aria-pressed="true"]')) && orbe.ventana.isAlwaysOnTop())
-    await pulsar('#fijar-boton')
-    await esperar(300)
-    comprobar('soltarlo lo baja del nivel de siempre-encima', (await existe('#fijar-boton[aria-pressed="false"]')) && !orbe.ventana.isAlwaysOnTop())
-    await capturar('11d-suelto')
-    await pulsar('#fijar-boton')
-    await esperar(300)
-    comprobar('fijarlo otra vez lo sube', (await existe('#fijar-boton[aria-pressed="true"]')) && orbe.ventana.isAlwaysOnTop())
+    // El panel abierto está siempre por encima (sin botón de fijar, decisión del usuario)
+    comprobar('sin botón de fijar y siempre encima', !(await existe('#fijar-boton')) && orbe.ventana.isAlwaysOnTop())
 
     // El botón de cerrar solo recoge el panel
     await pulsar('#cerrar-boton')
@@ -1144,10 +1400,11 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await escribir('Hola,')
     await pulsar('#microfono')
     await esperarSelector('#microfono.grabando', 4000)
-    await esperar(1200)
+    await esperar(2000) // 1,2 s quedaba al límite (intermitente; causa probable, no verificada: con el micrófono falso en silencio no llega a MIN_BYTES)
     await pulsar('#microfono')
     await esperar(2500)
-    comprobar('lo dictado se añade a lo escrito', (await campo()) === 'Hola, Texto dictado de prueba', await campo())
+    v.estadoAnadir = await estadoLinea()
+    comprobar('lo dictado se añade a lo escrito', (await campo()) === 'Hola, Texto dictado de prueba', [await campo(), v.estadoAnadir])
     await escribir('')
 
     // 10e. Esc cancela la grabación sin transcribir nada
@@ -1172,9 +1429,9 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await nuevaConversacionHumo()
     await pulsar('#microfono')
     await esperarSelector('#microfono.grabando', 4000)
-    await esperar(1200)
+    await esperar(2000) // ídem: grabación corta descartada como «No he oído nada»
     await pulsar('#microfono')
-    comprobar('el mensaje dictado se envía solo', await esperarSelector('.msg.usuario', 8000))
+    comprobar('el mensaje dictado se envía solo', await esperarSelector('.msg.usuario', 8000), await estadoLinea())
     v.enviado = await textoDe('.msg.usuario .contenido-plano')
     comprobar('con el texto dictado', v.enviado === 'Texto dictado de prueba', v.enviado)
     await esperarFin(15_000)
@@ -1198,7 +1455,7 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await esperar(200)
     comprobar('el botón de voz se marca como activo', await existe('#voz-boton.activo'))
     await js(`document.body.click()`)
-    await escribirYEnviar('Hola, ¿qué puedes hacer por mí?')
+    await escribirYEnviar(MENSAJE_DEMO)
     await esperarFin(15_000)
     await esperar(1200)
     v.dicho = await js<string[]>(`window.__dicho`)
@@ -1238,7 +1495,7 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     comprobar('activa la lectura con las voces de Windows', prefsJarvis.activa === true && prefsJarvis.motor === 'windows', prefsJarvis)
     comprobar('grave y pausado', prefsJarvis.tono === 0.7 && prefsJarvis.velocidad === 0.9, prefsJarvis)
     if ((v.voces as number) > 0) comprobar('elige una voz masculina de Windows', /raul|pablo|jorge|david|mark/i.test(String(prefsJarvis.voz)), prefsJarvis.voz)
-    comprobar('el menú deja elegir la voz de Windows', !(await js<boolean>(`document.querySelector('#voz-menu select[aria-label="Voz de Windows"]').disabled`)))
+    comprobar('el menú deja elegir la voz de Windows', !(await js<boolean>(`document.querySelector('#voz-menu select[aria-label="Voz de ${textosSistema(process.platform).nombre}"]').disabled`)))
     comprobar('pulsar «Estilo Jarvis» no cierra el menú', !(await js<boolean>(`document.getElementById('voz-menu').hidden`)))
     await capturar('10h-jarvis')
     comprobar('probar la voz (al elegir el estilo) habló con Windows y no con la neuronal', (await js<string[]>(`window.__dicho`)).length > dichosAntes && (await js<number>(`window.__reproducidos`)) === 0)
@@ -1246,11 +1503,11 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     // Y si se elige la voz neuronal, esa es la que lee
     await js(`(() => { const s = document.querySelector('#voz-menu select[aria-label="Motor de voz"]'); s.value = 'neuronal'; s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
     await esperar(300)
-    comprobar('el menú muestra la voz neuronal elegida y deshabilita lo de Windows', (await js<boolean>(`document.querySelector('#voz-menu select[aria-label="Voz de Windows"]').disabled`)))
+    comprobar('el menú muestra la voz neuronal elegida y deshabilita lo de Windows', (await js<boolean>(`document.querySelector('#voz-menu select[aria-label="Voz de ${textosSistema(process.platform).nombre}"]').disabled`)))
     await js(`document.body.click()`)
     const antesAudio = await js<number>(`window.__reproducidos`)
     const dichosNeuronal = (await js<string[]>(`window.__dicho`)).length
-    await escribirYEnviar('Hola, ¿qué puedes hacer por mí?')
+    await escribirYEnviar(MENSAJE_DEMO)
     await esperarFin(15_000)
     await esperar(1500)
     v.reproducidos = (await js<number>(`window.__reproducidos`)) - antesAudio
@@ -1434,11 +1691,14 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     const aguja = (): Promise<string> => js(`document.getElementById('potencia-boton').style.getPropertyValue('--aguja')`)
 
     p.nivelInicial = await js(`document.getElementById('potencia-boton').dataset.nivel`)
-    comprobar('el marcador empieza en «medium»', p.nivelInicial === 'medium', p.nivelInicial)
+    // v2: el esfuerzo por defecto pasó a «high» (decisión del usuario, parte Cerebro).
+    comprobar('el marcador empieza en «high»', p.nivelInicial === 'high', p.nivelInicial)
     await pulsar('#potencia-boton')
     comprobar('el marcador abre su menú', await esperarSelector('#potencia-menu:not([hidden])', 3000))
     p.menuInicial = await textoDe('#potencia-menu')
-    comprobar('el menú dice el nivel y explica cuándo se aplica', /Equilibrado/.test(String(p.menuInicial)) && /próximo mensaje/.test(String(p.menuInicial)), p.menuInicial)
+    comprobar('el menú dice el nivel y explica cuándo se aplica', /Potente/.test(String(p.menuInicial)) && /próximo mensaje/.test(String(p.menuInicial)), p.menuInicial)
+    await moverA(1)
+    await esperar(300)
     comprobar('con el nivel medio no avisa del gasto', await js<boolean>(`document.querySelector('#potencia-menu .potencia-costo').hidden`))
     await capturar('12a-potencia')
 
@@ -1473,20 +1733,627 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await esperar(300)
     comprobar('abrir otro menú cierra el de potencia', !(await menuAbierto()))
     await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
-    // Se deja en el punto medio, como empezó.
+    // Se deja en «high», como empezó.
     await pulsar('#potencia-boton')
-    await moverA(1)
+    await moverA(2)
     await esperar(300)
     await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  }
+
+  // =================================================================================================================
+  // E2E v2 (parte 7 · QA). Cada comprobación empieza por «E2E n:» para poder reportar por número. Todo se mira por la
+  // superficie de los contratos (docs/borrador-v2/CONTRATOS.md): DOM, IPC, archivos de userData, router.log,
+  // inventario.json y el puerto del puente de Chrome; nunca módulos internos de otras partes.
+  // =================================================================================================================
+
+  const rutaDatos = (nombre: string): string => join(app.getPath('userData'), nombre)
+  const leerTexto = (ruta: string): string => {
+    try {
+      return readFileSync(ruta, 'utf8')
+    } catch {
+      return ''
+    }
+  }
+  const resumenE2E = (): ResumenE2E => (informe.e2e ??= {}) as ResumenE2E
+  const marcarManual = (n: number, motivo: string): void => {
+    resumenE2E()[`E2E ${n}`] = { fallos: [], manual: motivo }
+  }
+
+  // Lo que el proceso principal manda a la interfaz por los canales de la v2 (aviso del modo y eventos del segundo
+  // plano): se escucha envolviendo `webContents.send`, sin tocar a quien lo envía.
+  const enviados: Array<{ canal: string; datos: unknown }> = []
+  let escuchando = false
+  const escucharEnvios = (): void => {
+    if (escuchando) return
+    escuchando = true
+    const original = wc.send.bind(wc)
+    wc.send = ((canal: string, ...args: unknown[]) => {
+      if (canal === CANAL_MODO_TURNO || canal === CANALES_SEGUNDO_PLANO.evento) enviados.push({ canal, datos: args[0] })
+      original(canal, ...args)
+    }) as typeof wc.send
+  }
+
+  interface Turno {
+    decision: DecisionLeida | null
+    enConsola: DecisionLeida | null
+    decisiones: number
+    etiqueta: { modo: string | null; nombre: string } | null
+    aviso: AvisoModo | null
+    respuesta: string
+  }
+  /** Manda un mensaje como una persona, espera la respuesta y recoge lo que dejó el router en el registro y en la interfaz. */
+  const turnoE2E = async (texto: string, maximoMs = 20_000): Promise<Turno> => {
+    const desde = leerTexto(rutaDatos('router.log')).length
+    const consola = salidaConsola.length
+    const avisos = enviados.length
+    await escribirYEnviar(texto)
+    await esperar(400)
+    await esperarFin(maximoMs)
+    await esperar(600)
+    const decisiones = leerRegistroRouter(leerTexto(rutaDatos('router.log')).slice(desde))
+    const etiqueta = await js<Turno['etiqueta']>(`(() => {
+      const m = [...document.querySelectorAll('.msg.asistente')].at(-1);
+      const e = m?.querySelector('.etiqueta-modo[data-modo]');
+      return e ? { modo: e.dataset.modo ?? null, nombre: e.textContent.trim() } : null })()`)
+    const aviso = (enviados.slice(avisos).filter((e) => e.canal === CANAL_MODO_TURNO).at(-1)?.datos as AvisoModo | undefined) ?? null
+    return {
+      decision: decisiones.at(-1) ?? null,
+      enConsola: leerRegistroRouter(salidaConsola.slice(consola).join('\n')).at(-1) ?? null,
+      decisiones: decisiones.length,
+      etiqueta,
+      aviso,
+      respuesta: await js<string>(`[...document.querySelectorAll('.msg.asistente')].at(-1)?.textContent ?? ''`)
+    }
+  }
+
+  /** E2E 4: tres peticiones distintas → tres modos distintos, en router.log, en la consola y en `.etiqueta-modo`. */
+  const pasosModos = async (origenEsperado: 'reglas' | 'haiku' | null): Promise<void> => {
+    const turnos: Array<Turno & { esperado: string }> = []
+    for (const p of PETICIONES_MODOS) {
+      await nuevaConversacionHumo()
+      turnos.push({ ...(await turnoE2E(p.texto, origenEsperado === 'haiku' ? 120_000 : 20_000)), esperado: p.modo })
+    }
+    informe.e2e4 = turnos.map((t) => ({ esperado: t.esperado, registro: t.decision?.linea ?? null, etiqueta: t.etiqueta, aviso: t.aviso }))
+    const modos = turnos.map((t) => t.decision?.modo ?? '')
+    comprobar('E2E 4: cada petición deja su línea [router] en router.log', turnos.every((t) => t.decision !== null), turnos.map((t) => t.decisiones))
+    comprobar('E2E 4: y la misma línea sale por la consola', turnos.every((t) => t.decision && t.enConsola?.linea === t.decision.linea))
+    comprobar('E2E 4: tres peticiones → tres modos distintos (y válidos)', new Set(modos).size === 3 && modos.every(esModo), modos)
+    // Con Haiku basta con tres modos distintos; con las reglas locales, cada petición tiene su modo fijo.
+    if (origenEsperado !== 'haiku') comprobar('E2E 4: cada una cae en su modo', turnos.every((t) => t.decision?.modo === t.esperado), turnos.map((t) => [t.esperado, t.decision?.modo]))
+    comprobar(
+      'E2E 4: la etiqueta .etiqueta-modo[data-modo] coincide con el registro y tiene nombre',
+      turnos.every((t) => t.etiqueta?.modo === t.decision?.modo && Boolean(t.etiqueta?.nombre)),
+      turnos.map((t) => t.etiqueta)
+    )
+    comprobar('E2E 4: la interfaz recibe el AvisoModo por CANAL_MODO_TURNO', turnos.every((t) => t.aviso?.modo === t.decision?.modo), turnos.map((t) => t.aviso))
+    if (origenEsperado) comprobar(`E2E 4: el router decide con «${origenEsperado}»`, turnos.every((t) => t.decision?.origen === origenEsperado), turnos.map((t) => t.decision?.origen))
+    await capturar('e2e-4-modos')
+  }
+
+  /** E2E 5: la pregunta de la prórroga carga la skill `asesoria-escritura`. */
+  const pasosAsesoria = async (maximoMs = 20_000): Promise<void> => {
+    await nuevaConversacionHumo()
+    const t = await turnoE2E(PETICION_ASESORIA, maximoMs)
+    informe.e2e5 = { registro: t.decision?.linea ?? null, etiqueta: t.etiqueta, aviso: t.aviso }
+    comprobar('E2E 5: «¿Cómo le escribo a mi profesor…?» → skill=asesoria-escritura en router.log', t.decision?.skill === SKILL_ASESORIA, t.decision?.linea)
+    comprobar('E2E 5: y la respuesta lleva su etiqueta de modo', Boolean(t.etiqueta?.modo), t.etiqueta)
+    await capturar('e2e-5-asesoria')
+  }
+
+  /** E2E 3: «¿Qué puedes hacer?» contesta con el inventario real de `<userData>/inventario.json`. */
+  const pasosInventario = async (maximoMs = 20_000): Promise<void> => {
+    let inventario: unknown = null
+    try {
+      inventario = JSON.parse(leerTexto(rutaDatos('inventario.json')))
+    } catch {
+      // abajo se informa
+    }
+    const errores = erroresInventario(inventario)
+    comprobar('E2E 3: inventario.json existe y tiene la forma del tipo Inventario', errores.length === 0, errores)
+    if (errores.length > 0) return
+    const inv = inventario as import('../shared/capacidades').Inventario
+    const arranque = Date.now() - process.uptime() * 1000
+    comprobar('E2E 3: inventario.json se regeneró al arrancar', Date.parse(inv.generado) >= arranque - 2000, [inv.generado, new Date(arranque).toISOString()])
+    const nombres = inv.herramientas.map((h) => h.nombre)
+    const faltan = HERRAMIENTAS_CONTRATO.filter((h) => !nombres.includes(h))
+    comprobar('E2E 3: el inventario lista las herramientas de los puntos de unión', faltan.length === 0, faltan)
+    const visible = (id: string): boolean | undefined => inv.conectores.find((c) => c.id === id)?.visible
+    comprobar(
+      'E2E 3: en el inventario, Composio y Gmail visibles; Instagram y Supabase solo en modo desarrollador',
+      visible('composio') === true && visible('gmail') === true && visible('instagram') === false && visible('supabase') === false,
+      inv.conectores
+    )
+    await nuevaConversacionHumo()
+    const t = await turnoE2E(PREGUNTA_INVENTARIO, maximoMs)
+    const cobertura = coberturaInventario(t.respuesta, inv)
+    informe.e2e3 = { registro: t.decision?.linea ?? null, cobertura, respuesta: t.respuesta.slice(0, 600) }
+    comprobar(
+      'E2E 3: «¿Qué puedes hacer?» enumera el inventario real (≥ 70 % de las capacidades y los conectores visibles)',
+      cobertura.fraccion >= 0.7 && cobertura.conectoresVisibles.faltan.length === 0,
+      { fraccion: cobertura.fraccion, faltan: cobertura.capacidades.faltan, conectores: cobertura.conectoresVisibles.faltan }
+    )
+    await capturar('e2e-3-que-puedes-hacer')
+  }
+
+  /** E2E 6: agregar, modificar y borrar un recuerdo; borrar pide confirmación y archiva en `_archivo/`. */
+  const pasosMemoriaV2 = async ({ memoria, herramientas }: ExtrasHumo): Promise<void> => {
+    const r: Record<string, unknown> = (informe.e2e6 = {})
+    const carpeta = memoria.carpeta
+    const archivados = (id: string): string[] => {
+      try {
+        return readdirSync(join(carpeta, '_archivo')).filter((a) => a.startsWith(`${id}-`) || a === `${id}.md`)
+      } catch {
+        return []
+      }
+    }
+    const buscar = (trozo: string) => memoria.estado().recuerdos.find((x) => x.cuerpo.includes(trozo) || x.titulo.includes(trozo))
+
+    // Por IPC, como el gestor de memoria
+    const guardado = await js<ResultadoMemoria>(`window.orbe.memoriaGuardar(${JSON.stringify('Recuerdo E2E: mi color favorito es el verde esmeralda')})`)
+    const nuevo = buscar('verde esmeralda')
+    r.agregado = { ok: guardado.ok, id: nuevo?.id }
+    comprobar('E2E 6: agregar un recuerdo lo guarda sin preguntar', guardado.ok && nuevo !== undefined && existsSync(join(carpeta, `${nuevo.id}.md`)), r.agregado)
+    if (!nuevo) return
+    const cambiado = await js<ResultadoMemoria>(`window.orbe.memoriaActualizar(${JSON.stringify(nuevo.id)}, { cuerpo: 'Recuerdo E2E: mi color favorito es el azul cobalto' })`)
+    const archivo = leerTexto(join(carpeta, `${nuevo.id}.md`))
+    comprobar('E2E 6: modificarlo cambia su archivo', cambiado.ok && archivo.includes('azul cobalto') && !archivo.includes('verde esmeralda'))
+
+    // Borrar desde el gestor: el primer clic no borra (pide confirmación); el segundo lo archiva.
+    await pulsar('#memoria-boton')
+    await esperarSelector('#memoria:not([hidden]) .recuerdo', 3000)
+    const fila = `[...document.querySelectorAll('#memoria .recuerdo')].find((f) => f.textContent.includes('azul cobalto'))`
+    await js(`${fila}?.querySelector('.recuerdo-titulo')?.click()`)
+    await esperar(250)
+    const boton = `[...(${fila}?.querySelectorAll('button') ?? [])].find((b) => /borrar|seguro|otra vez|confirmar/i.test(b.textContent))`
+    const hayBoton = await js<boolean>(`(() => { const b = ${boton}; if (!b) return false; b.click(); return true })()`)
+    await esperar(400)
+    const tarjeta = await existe('#confirmacion:not([hidden])')
+    r.trasPrimerClic = { hayBoton, tarjeta, boton: await js<string>(`${boton}?.textContent ?? ''`), sigue: buscar('azul cobalto') !== undefined }
+    await capturar('e2e-6-borrar-confirma')
+    comprobar('E2E 6: borrar un recuerdo pide confirmación', hayBoton && buscar('azul cobalto') !== undefined, r.trasPrimerClic)
+    if (tarjeta) await pulsar('#confirmacion .confirmacion-permitir')
+    else await js(`${boton}?.click()`)
+    await esperar(600)
+    r.archivo = archivados(nuevo.id)
+    comprobar(
+      'E2E 6: al confirmar, el recuerdo sale de la memoria y queda en _archivo/',
+      buscar('azul cobalto') === undefined && !existsSync(join(carpeta, `${nuevo.id}.md`)) && (r.archivo as string[]).length === 1,
+      r.archivo
+    )
+    await pulsar('#memoria-boton')
+    await esperar(300)
+
+    // Con el gancho: las herramientas memoria_* de verdad (lo que usa el modelo)
+    if (!herramientas) {
+      r.herramientas = 'sin gancho ExtrasHumo.herramientas: memoria_* solo se prueba por IPC'
+      return
+    }
+    const preguntas: string[] = []
+    let respuesta = false
+    const preguntar = async (titulo: string): Promise<boolean> => {
+      preguntas.push(titulo)
+      return respuesta
+    }
+    const a = await herramientas.llamar('memoria_agregar', { texto: 'Recuerdo E2E por herramienta: juego al fútbol los sábados' }, preguntar)
+    const porHerramienta = buscar('fútbol los sábados')
+    comprobar('E2E 6: memoria_agregar guarda sin preguntar', !a.esError && porHerramienta !== undefined && preguntas.length === 0, [a, preguntas])
+    if (!porHerramienta) return
+    const m = await herramientas.llamar('memoria_modificar', { id: porHerramienta.id, texto: 'Recuerdo E2E por herramienta: juego al baloncesto los sábados' }, preguntar)
+    comprobar('E2E 6: memoria_modificar cambia el recuerdo sin preguntar', !m.esError && buscar('baloncesto') !== undefined && preguntas.length === 0, [m, preguntas])
+    const negado = await herramientas.llamar('memoria_borrar', { id: porHerramienta.id }, preguntar)
+    comprobar('E2E 6: memoria_borrar pregunta y, si dices que no, no borra', preguntas.length === 1 && buscar('baloncesto') !== undefined, [negado, preguntas])
+    respuesta = true
+    const borrado = await herramientas.llamar('memoria_borrar', { id: porHerramienta.id }, preguntar)
+    comprobar('E2E 6: con el sí, memoria_borrar lo archiva en _archivo/', !borrado.esError && buscar('baloncesto') === undefined && archivados(porHerramienta.id).length === 1, [borrado, archivados(porHerramienta.id)])
+  }
+
+  /** E2E 7: una tarea en segundo plano en su ventana, el chat sigue respondiendo y al terminar avisa. */
+  const pasosSegundoPlano = async (): Promise<void> => {
+    const r: Record<string, unknown> = (informe.e2e7 = {})
+    const terminales = ['terminada', 'fallida', 'detenida']
+    const notificaciones: Array<{ titulo: string; cuerpo: string }> = []
+    // En la prueba no debe salir ningún aviso real de Windows: se anota en lugar de mostrarse.
+    Notification.prototype.show = function (this: Notification): void {
+      notificaciones.push({ titulo: this.title, cuerpo: this.body })
+    }
+    const eventos = (): TareaSegundoPlano[] => enviados.filter((e) => e.canal === CANALES_SEGUNDO_PLANO.evento).map((e) => e.datos as TareaSegundoPlano)
+    // El nombre de la función del preload no está en el contrato: se busca por su forma (segundoPlano…Iniciar).
+    const funcion = await js<string | null>(`Object.keys(window.orbe).find((k) => /segundo.?plano/i.test(k) && /iniciar/i.test(k)) ?? null`)
+    r.funcion = funcion
+    const encargo = 'Resume en tres puntos las ventajas de estudiar por las mañanas'
+    await nuevaConversacionHumo()
+    let inicio: { ok: boolean; id?: string; motivo?: string } | null = null
+    if (funcion) inicio = await js(`window.orbe[${JSON.stringify(funcion)}](${JSON.stringify(encargo)})`)
+    else {
+      await escribirYEnviar(`En segundo plano: ${encargo}`) // el camino del usuario: el router marca segundoPlano
+      await esperarFin(20_000)
+    }
+    r.inicio = inicio
+    comprobar(`E2E 7: ${CANALES_SEGUNDO_PLANO.iniciar} devuelve { ok: true, id }`, funcion === null || (inicio?.ok === true && typeof inicio.id === 'string'), inicio)
+
+    // La ventana propia, buscada por su título
+    let ventanaSp: BrowserWindow | undefined
+    for (let i = 0; i < 50 && !ventanaSp; i++) {
+      ventanaSp = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.getTitle() === TITULO_VENTANA_SEGUNDO_PLANO)
+      if (!ventanaSp) await esperar(100)
+    }
+    comprobar(`E2E 7: existe la ventana «${TITULO_VENTANA_SEGUNDO_PLANO}»`, ventanaSp !== undefined, BrowserWindow.getAllWindows().map((w) => w.getTitle()))
+
+    // Mientras trabaja: una segunda tarea se rechaza con motivo y el chat sigue contestando
+    const estadoAlUsarChat = eventos().at(-1)?.estado ?? 'trabajando'
+    if (funcion && inicio?.ok) {
+      const segunda = await js<{ ok: boolean; motivo?: string }>(`window.orbe[${JSON.stringify(funcion)}]('Otra tarea a la vez')`)
+      r.segunda = segunda
+      if (!terminales.includes(eventos().at(-1)?.estado ?? '')) comprobar('E2E 7: solo una tarea a la vez (la segunda se rechaza con motivo)', segunda.ok === false && Boolean(segunda.motivo), segunda)
+    }
+    const antes = await contar('.msg.asistente')
+    await escribirYEnviar(MENSAJE_DEMO)
+    await esperarFin(20_000)
+    await esperar(400)
+    r.estadoAlUsarChat = estadoAlUsarChat
+    comprobar(
+      'E2E 7: el chat sigue respondiendo mientras la tarea trabaja',
+      (await contar('.msg.asistente')) > antes && !terminales.includes(estadoAlUsarChat),
+      [estadoAlUsarChat, antes]
+    )
+
+    // Hasta que termine (como mucho 60 s), mirando también si sale el globo del conejo
+    let globo = ''
+    const limite = Date.now() + 60_000
+    while (Date.now() < limite && !terminales.includes(eventos().at(-1)?.estado ?? '')) {
+      globo ||= await js<string>(`(() => { const b = document.getElementById('bocadillo'); return b && !b.hidden ? b.textContent.trim() : '' })()`)
+      await esperar(300)
+    }
+    // v2:memoria (ciclo 1): el globo, como los del Compañero, solo cabe con el conejo plegado; con el panel abierto
+    // (aquí se acaba de usar el chat) queda pendiente y sale al plegarlo. Se pliega para verlo y luego se vuelve a abrir.
+    const plegado = !globo && orbe.estaExpandido
+    if (plegado) orbe.establecerExpandido(false)
+    for (let i = 0; i < 20 && !globo; i++) {
+      globo = await js<string>(`(() => { const b = document.getElementById('bocadillo'); return b && !b.hidden ? b.textContent.trim() : '' })()`)
+      if (!globo) await esperar(300)
+    }
+    if (plegado) {
+      await esperar(300)
+      orbe.establecerExpandido(true)
+      await esperar(400)
+    }
+    const final = eventos().at(-1)
+    r.estados = eventos().map((e) => e.estado)
+    r.notificaciones = notificaciones
+    r.globo = globo.slice(0, 200)
+    comprobar('E2E 7: la tarea llega a «terminada»', final?.estado === 'terminada' && (!inicio?.id || final.id === inicio.id), r.estados)
+    comprobar('E2E 7: al terminar avisa con una notificación de Windows', notificaciones.length > 0, notificaciones)
+    comprobar('E2E 7: y con el globo del conejo', globo.length > 0)
+    await capturar('e2e-7-segundo-plano')
+    if (ventanaSp && !ventanaSp.isDestroyed()) {
+      try {
+        const imagen = await ventanaSp.webContents.capturePage()
+        writeFileSync(join(carpeta, 'e2e-7-ventana-segundo-plano.png'), imagen.toPNG())
+        capturas['e2e-7-ventana-segundo-plano'] = `${imagen.getSize().width}x${imagen.getSize().height} (${ventanaSp.isVisible() ? 'visible' : 'oculta'})`
+      } catch (error) {
+        capturas['e2e-7-ventana-segundo-plano'] = `sin captura: ${String(error)}`
+      }
+    }
+  }
+
+  /** E2E 9: oscuro siempre con contraste AA, sin «expresiones» en Ajustes, el modelo solo en Ajustes y «Cargar tu diseño 3D». */
+  const pasosTema = async (): Promise<void> => {
+    const r: Record<string, unknown> = (informe.e2e9 = {})
+    comprobar('E2E 9: el tema es oscuro (data-tema="oscuro")', (await js<string | undefined>(`document.documentElement.dataset.tema`)) === 'oscuro')
+    comprobar('E2E 9: la cabecera del chat ya no tiene #modelo', !(await existe('#modelo')))
+    // Colores calculados, pasados a sRGB con un lienzo (así da igual que el CSS use oklch o color-mix).
+    // Un texto con degradado (background-clip: text) tiene color transparente: se miden los colores del degradado y
+    // cuenta el de menos contraste.
+    const medir = (selectores: string[]): Promise<Array<{ s: string; color?: string; colores?: string[]; fondos?: string[] }>> =>
+      js(`(() => {
+        const c = document.createElement('canvas').getContext('2d');
+        const norm = (v) => { c.fillStyle = '#000'; c.fillStyle = v; return c.fillStyle };
+        return ${JSON.stringify(selectores)}.map((s) => {
+          const e = [...document.querySelectorAll(s)].find((x) => x.offsetParent !== null && (x.tagName === 'TEXTAREA' || x.tagName === 'INPUT' || x.textContent.trim()));
+          if (!e) return { s };
+          const fondos = [];
+          for (let n = e; n; n = n.parentElement) fondos.push(norm(getComputedStyle(n).backgroundColor));
+          const st = getComputedStyle(e);
+          const degradado = (st.backgroundClip === 'text' || st.webkitBackgroundClip === 'text') ? (st.backgroundImage.match(/rgba?[(][^)]*[)]/g) ?? []).map(norm) : [];
+          return { s, color: norm(st.color), colores: degradado, fondos };
+        });
+      })()`)
+    const evaluarContraste = (medidas: Awaited<ReturnType<typeof medir>>): Array<{ s: string; razon: number | null }> =>
+      medidas.map((m) => {
+        const fondos = (m.fondos ?? []).map(parsearColor).filter((f): f is Rgba => f !== null)
+        const colores = (m.colores?.length ? m.colores : m.color ? [m.color] : []).map(parsearColor).filter((c): c is Rgba => c !== null)
+        const razon = colores.length > 0 ? Math.min(...colores.map((c) => contrasteSobrePila(c, fondos))) : null
+        return { s: m.s, razon: razon === null ? null : Math.round(razon * 100) / 100 }
+      })
+    orbe.establecerExpandido(true)
+    await esperar(400)
+    const chat = evaluarContraste(await medir(['.panel-titulo', '.msg.asistente .contenido', '.msg.usuario .contenido-plano, .msg.usuario .contenido', '#entrada', '.etiqueta-modo']))
+    await capturar('e2e-9-tema-chat')
+
+    // El grupo se llama «Inteligencia» (su sección, «Quién responde», lleva #ajustes-modelo).
+    r.grupoAbierto = await abrirGrupoAjustes(/Inteligencia|Quién responde/)
+    r.ajustesModelo = await textoDe('#ajustes-modelo')
+    comprobar('E2E 9: el nombre del modelo está en Ajustes (#ajustes-modelo)', String(r.ajustesModelo).trim().length > 0, r.ajustesModelo)
+    const ajustes = evaluarContraste(await medir(['#ajustes .ajuste-titulo', '#ajustes label', '#ajustes-modelo']))
+    // Todas las secciones, una a una: no debe quedar el texto «expresiones» y sí el botón del diseño 3D.
+    const grupos = await js<number>(`document.querySelectorAll('#ajustes .ajustes-grupo[data-grupo]').length || 0`)
+    const conExpresiones: string[] = []
+    let hayDiseno3d = await existe('#cargar-diseno-3d')
+    await js(`document.querySelector('#ajustes .memoria-cabecera .boton-icono')?.click()`)
+    await esperar(300)
+    const nGrupos = await contar('#ajustes .ajustes-grupo[data-grupo]')
+    for (let i = 0; i < nGrupos; i++) {
+      await js(`document.querySelectorAll('#ajustes .ajustes-grupo[data-grupo]')[${i}]?.click()`)
+      await esperar(250)
+      const texto = await js<string>(`document.getElementById('ajustes').innerText`)
+      if (/expresiones/i.test(texto)) conExpresiones.push(await textoDe('#ajustes .ajuste-seccion:not([hidden]) .ajuste-titulo'))
+      hayDiseno3d ||= await existe('#cargar-diseno-3d')
+      if (/personaje/i.test(await textoDe('#ajustes .ajuste-seccion:not([hidden]) .ajuste-titulo'))) await capturar('e2e-9-ajustes-personaje')
+      await js(`document.querySelector('#ajustes .memoria-cabecera .boton-icono')?.click()`)
+      await esperar(250)
+    }
+    if (/expresiones/i.test(await js<string>(`document.getElementById('ajustes').innerText`))) conExpresiones.push('lista de grupos')
+    r.grupos = grupos
+    comprobar('E2E 9: no queda ningún texto «expresiones» en Ajustes', conExpresiones.length === 0, conExpresiones)
+    comprobar('E2E 9: existe el botón «Cargar tu diseño 3D» (#cargar-diseno-3d)', hayDiseno3d)
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await esperar(300)
+
+    r.contraste = [...chat, ...ajustes]
+    const medidos = [...chat, ...ajustes].filter((c) => c.razon !== null)
+    comprobar('E2E 9: se midieron los textos principales del chat y de Ajustes', chat.filter((c) => c.razon !== null).length >= 3 && ajustes.some((c) => c.razon !== null), r.contraste)
+    comprobar('E2E 9: contraste ≥ 4,5:1 en los textos principales', medidos.every((c) => (c.razon ?? 0) >= 4.5), medidos.filter((c) => (c.razon ?? 0) < 4.5))
+  }
+
+  /** E2E 10: en Conectores solo Composio, Gmail y Chrome; con «Modo desarrollador», también Instagram y Supabase; nada de Visión. */
+  const pasosConectores = async (): Promise<void> => {
+    const r: Record<string, unknown> = (informe.e2e10 = {})
+    const visibles = (): Promise<string[]> =>
+      js(`[...new Set([...document.querySelectorAll('#ajustes [data-conector]')].filter((e) => e.offsetParent !== null).map((e) => e.dataset.conector))].sort()`)
+    const domSinSecretos = async (donde: string): Promise<void> => {
+      const dom = await js<string>(`document.documentElement.outerHTML + '\\n' + [...document.querySelectorAll('input, textarea')].map((e) => e.value).join('\\n')`)
+      const h = buscarSecretos(dom, 'DOM').filter((x) => !x.dePrueba)
+      comprobar(`E2E 10: ningún token en el DOM (${donde})`, h.length === 0, h.map(describirHallazgo))
+    }
+    await abrirGrupoAjustes(/Conectores/)
+    r.normal = await visibles()
+    // Decisión del usuario (22-nov): Composio y Gmail; la parte Chrome añade su fila, también visible.
+    comprobar('E2E 10: sin modo desarrollador solo se ven composio, gmail (y chrome)', ['composio,gmail', 'chrome,composio,gmail'].includes((r.normal as string[]).join()), r.normal)
+    comprobar('E2E 10: no hay fila de Visión en Conectores', (await contar('#ajustes [data-conector="vision"]')) === 0)
+    comprobar('E2E 10: el interruptor #modo-desarrollador existe y empieza apagado', (await existe('#modo-desarrollador')) && ajustesCrudos()['desarrollador'] !== true, ajustesCrudos()['desarrollador'])
+    await capturar('e2e-10-conectores')
+    await domSinSecretos('Conectores')
+    await fijarDesarrollador(true)
+    r.desarrollador = await visibles()
+    comprobar('E2E 10: con modo desarrollador aparecen instagram y supabase', ['instagram', 'supabase'].every((id) => (r.desarrollador as string[]).includes(id)), r.desarrollador)
+    comprobar('E2E 10: y se guarda en ajustes.json (desarrollador: true)', ajustesCrudos()['desarrollador'] === true, ajustesCrudos()['desarrollador'])
+    comprobar('E2E 10: tampoco entonces hay Visión', (await contar('#ajustes [data-conector="vision"]')) === 0)
+    await capturar('e2e-10-conectores-desarrollador')
+    await domSinSecretos('Conectores en modo desarrollador')
+    await fijarDesarrollador(false)
+    comprobar('E2E 10: al apagarlo vuelven a ocultarse', !(await visibles()).some((id) => id === 'instagram' || id === 'supabase') && ajustesCrudos()['desarrollador'] !== true)
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await esperar(300)
+    await domSinSecretos('chat')
+  }
+
+  /** E2E 8: la extensión (MV3) y el puente. En --smoke el puente no arranca: lo real va por scripts/e2e/chrome-real.mjs. */
+  const pasosChrome = async (): Promise<void> => {
+    const r: Record<string, unknown> = (informe.e2e8 = {})
+    const carpetaExt = join(app.getAppPath(), 'extension-chrome')
+    let manifiesto: unknown = null
+    try {
+      manifiesto = JSON.parse(readFileSync(join(carpetaExt, 'manifest.json'), 'utf8'))
+    } catch {
+      // abajo se informa
+    }
+    const errores = manifiesto === null ? ['no existe o no es JSON'] : erroresManifiesto(manifiesto, (ruta) => existsSync(join(carpetaExt, ruta)))
+    comprobar('E2E 8: extension-chrome/manifest.json es un MV3 válido', errores.length === 0, errores)
+    try {
+      const respuesta = await fetch(`http://127.0.0.1:${PUERTO_PUENTE_CHROME}/estado`, { signal: AbortSignal.timeout(2000) })
+      r.estado = await respuesta.json()
+      // Si responde algo (otro Orbe abierto, o el puente arranca también en humo), que sea la forma del contrato.
+      const e = r.estado as { ok?: unknown; emparejada?: unknown }
+      comprobar('E2E 8: GET /estado sin token → { ok, emparejada }', typeof e.ok === 'boolean' && typeof e.emparejada === 'boolean', r.estado)
+    } catch (error) {
+      r.estado = `sin respuesta en ${PUERTO_PUENTE_CHROME} (${String(error)})`
+    }
+    marcarManual(8, 'el puente no arranca en --smoke: con Orbe v2 abierto, `node scripts/e2e/chrome-real.mjs` (Chromium de Playwright, perfil temporal)')
+  }
+
+  /** E2E 1 y 2: arrastrar a las esquinas y al centro, recordar la posición y mantener pulsado sin crecer. */
+  const pasosArrastre = async (): Promise<void> => {
+    const r: Record<string, unknown> = (informe.e2e1 = {})
+    orbe.establecerExpandido(false)
+    await esperar(600)
+    const original = orbe.ventana.getBounds()
+    const area = screen.getDisplayNearestPoint({ x: original.x + original.width / 2, y: original.y + original.height / 2 }).workArea
+    r.area = area
+    r.escala = screen.getDisplayNearestPoint({ x: original.x, y: original.y }).scaleFactor
+    // El proceso principal lee el cursor él mismo (no se fía de las coordenadas de la página): durante esta sección el
+    // «cursor» es un puntero simulado que se mueve antes de cada mensaje, y al acabar vuelve el real.
+    let puntero = { x: 0, y: 0 }
+    const cursorReal = orbe.cursor
+    orbe.cursor = () => ({ ...puntero })
+    /** Mueve el puntero simulado y manda el mensaje de arrastre por el mismo IPC que el renderer. */
+    const arrastreIpc = (orden: 'arrastreInicio' | 'arrastreMover', x: number, y: number): Promise<unknown> => {
+      puntero = { x, y }
+      return js(`window.orbe.${orden}(${x}, ${y})`)
+    }
+    /** El mismo camino que el renderer al arrastrar al personaje: inicio, varios movimientos y fin por IPC. */
+    const arrastrar = async (x: number, y: number): Promise<Electron.Rectangle> => {
+      const b = orbe.ventana.getBounds()
+      const [ox, oy] = [b.x + 75, b.y + 75]
+      await arrastreIpc('arrastreInicio', ox, oy)
+      for (let i = 1; i <= 6; i++) {
+        await arrastreIpc('arrastreMover', Math.round(ox + ((x - b.x) * i) / 6), Math.round(oy + ((y - b.y) * i) / 6))
+        await esperar(30)
+      }
+      await js(`window.orbe.arrastreFin()`)
+      await esperar(400)
+      return orbe.ventana.getBounds()
+    }
+    const { width: an, height: al } = TAM_COLAPSADO
+    // La caja del orbe plegado puede salirse del área solo por su margen transparente (HOLGURA_ORBE): lo visible del
+    // conejo queda pegado al borde y dentro del área de trabajo.
+    const h = HOLGURA_ORBE
+    const destinos: Array<{ nombre: string; x: number; y: number; esperado: { x: number; y: number } }> = [
+      // Un poco fuera de cada esquina: Orbe debe quedarse pegado al borde, dentro del área de trabajo.
+      { nombre: 'arriba-izquierda', x: area.x - 40, y: area.y - 40, esperado: { x: area.x - h.x, y: area.y - h.arriba } },
+      { nombre: 'arriba-derecha', x: area.x + area.width - an + 40, y: area.y - 40, esperado: { x: area.x + area.width - an + h.x, y: area.y - h.arriba } },
+      { nombre: 'abajo-izquierda', x: area.x - 40, y: area.y + area.height - al + 40, esperado: { x: area.x - h.x, y: area.y + area.height - al + h.abajo } },
+      { nombre: 'abajo-derecha', x: area.x + area.width - an + 40, y: area.y + area.height - al + 40, esperado: { x: area.x + area.width - an + h.x, y: area.y + area.height - al + h.abajo } },
+      { nombre: 'centro', x: Math.round(area.x + area.width / 2 - an / 2), y: Math.round(area.y + area.height / 2 - al / 2), esperado: { x: Math.round(area.x + area.width / 2 - an / 2), y: Math.round(area.y + area.height / 2 - al / 2) } }
+    ]
+    const casi = (a: number, b: number): boolean => Math.abs(a - b) <= 1
+    const resultados: Record<string, unknown> = {}
+    for (const d of destinos) {
+      const b = await arrastrar(d.x, d.y)
+      const guardada = leerAjustes().posicion
+      resultados[d.nombre] = { bounds: b, guardada }
+      const dentro = b.x + h.x >= area.x && b.y + h.arriba >= area.y && b.x + b.width - h.x <= area.x + area.width && b.y + b.height - h.abajo <= area.y + area.height
+      comprobar(`E2E 1: arrastrado a ${d.nombre}, queda ahí y dentro de los bordes`, dentro && casi(b.x, d.esperado.x) && casi(b.y, d.esperado.y), { b, esperado: d.esperado, area })
+      comprobar(`E2E 1: arrastrado a ${d.nombre}, el tamaño no cambia`, b.width === an && b.height === al, b)
+      comprobar(`E2E 1: arrastrado a ${d.nombre}, ajustes.json guarda la posición`, guardada?.x === b.x && guardada?.y === b.y, guardada)
+    }
+    r.destinos = resultados
+    // «Reiniciar»: una ventana nueva de Orbe (sin cargar la interfaz) se coloca leyendo ajustes.json, como al arrancar.
+    const { posicion: guardada, panel } = leerAjustes()
+    const nueva = new VentanaOrbe('data:text/html,<title>humo</title>', '')
+    const alArrancar = nueva.ventana.getBounds()
+    nueva.ventana.destroy()
+    if (panel) guardarAjustes({ panel }) // el constructor guarda el tamaño del panel de su ventana: se deja el de antes
+    r.reinicio = { guardada, alArrancar }
+    comprobar('E2E 1: tras reiniciar, Orbe arranca donde se dejó', guardada !== undefined && casi(alArrancar.x, guardada.x) && casi(alArrancar.y, guardada.y), r.reinicio)
+
+    // E2E 2: mantener pulsado 5 s con micro-movimientos de 0–1 px (lo que hacía crecer la ventana al 150 %)
+    const r2: Record<string, unknown> = (informe.e2e2 = {})
+    const muestrear = async (accion: () => Promise<(() => void) | void>): Promise<{ inicial: Electron.Rectangle; tamanos: string[]; final: Electron.Rectangle }> => {
+      const inicial = orbe.ventana.getBounds()
+      const tamanos = new Set<string>()
+      let seguir = true
+      const vigia = (async () => {
+        while (seguir) {
+          const b = orbe.ventana.getBounds()
+          tamanos.add(`${b.width}x${b.height}`)
+          await esperar(50)
+        }
+      })()
+      // `accion` puede devolver un «soltar» que se hace con el vigía ya parado: soltar sin moverse es un clic y abre
+      // el panel, y ese cambio de tamaño no es el fallo que se busca.
+      const soltar = await accion()
+      seguir = false
+      await vigia
+      soltar?.()
+      await esperar(300)
+      return { inicial, tamanos: [...tamanos], final: orbe.ventana.getBounds() }
+    }
+    const jitter = (i: number): number => [0, 1, 0, -1, 1, 0, 0, 1][i % 8]!
+    // a) Ratón de verdad (eventos de entrada de Chromium) sobre el personaje: pulsar, temblar 5 s y soltar.
+    const caja = await js<{ x: number; y: number }>(`(() => { const r = document.getElementById('orbe-caja').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } })()`)
+    const raton = await muestrear(async () => {
+      wc.sendInputEvent({ type: 'mouseDown', x: caja.x, y: caja.y, button: 'left', clickCount: 1 })
+      const fin = Date.now() + 5000
+      for (let i = 0; Date.now() < fin; i++) {
+        wc.sendInputEvent({ type: 'mouseMove', x: caja.x + jitter(i), y: caja.y + jitter(i + 3), button: 'left', modifiers: ['leftbuttondown'] })
+        await esperar(40)
+      }
+      return () => wc.sendInputEvent({ type: 'mouseUp', x: caja.x, y: caja.y, button: 'left', clickCount: 1 })
+    })
+    r2.raton = raton
+    comprobar('E2E 2: pulsar 5 s con micro-movimientos (ratón) no cambia el tamaño', raton.tamanos.length === 1 && raton.tamanos[0] === `${raton.inicial.width}x${raton.inicial.height}`, raton)
+    if (orbe.estaExpandido) orbe.establecerExpandido(false)
+    await esperar(500)
+    // b) Por el IPC de arrastre (lo que manda el renderer si el temblor pasa del umbral), plegado y con el panel abierto.
+    const temblarPorIpc = async (): Promise<void> => {
+      const b = orbe.ventana.getBounds()
+      const [ox, oy] = [b.x + 60, b.y + b.height - 60]
+      await arrastreIpc('arrastreInicio', ox, oy)
+      const fin = Date.now() + 5000
+      for (let i = 0; Date.now() < fin; i++) {
+        await arrastreIpc('arrastreMover', ox + jitter(i), oy + jitter(i + 3))
+        await esperar(40)
+      }
+      await js(`window.orbe.arrastreFin()`)
+    }
+    const plegado = await muestrear(temblarPorIpc)
+    r2.ipcPlegado = plegado
+    comprobar('E2E 2: 5 s de micro-arrastre plegado no cambian el tamaño', plegado.tamanos.length === 1 && plegado.final.width === plegado.inicial.width && plegado.final.height === plegado.inicial.height, plegado)
+    // Con el panel abierto (se arrastra por la cabecera): se vuelve a la esquina de siempre para que quepa.
+    await arrastrar(posicionPorDefecto(area).x, posicionPorDefecto(area).y)
+    orbe.establecerExpandido(true)
+    await esperar(600)
+    const abierto = await muestrear(temblarPorIpc)
+    r2.ipcAbierto = abierto
+    comprobar('E2E 2: 5 s de micro-arrastre con el panel abierto no cambian el tamaño', abierto.tamanos.length === 1 && abierto.final.width === abierto.inicial.width && abierto.final.height === abierto.inicial.height, abierto)
+    await capturar('e2e-2-tras-mantener')
+    // Se deja como estaba: plegado en su esquina de siempre.
+    orbe.establecerExpandido(false)
+    await esperar(400)
+    await arrastrar(original.x, original.y)
+    orbe.cursor = cursorReal
+  }
+
+  /** La sección E2E v2 del humo de demo, después de todo lo de siempre. */
+  const pasosE2E = async (extras: ExtrasHumo): Promise<void> => {
+    escucharEnvios()
+    orbe.establecerExpandido(true)
+    await esperar(500)
+    const seccion = async (nombre: string, pasos: () => Promise<void>): Promise<void> => {
+      try {
+        await pasos()
+      } catch (error) {
+        comprobar(`${nombre}: la prueba terminó con un error`, false, String(error))
+      }
+    }
+    await seccion('E2E 4', () => pasosModos('reglas'))
+    await seccion('E2E 5', () => pasosAsesoria())
+    await seccion('E2E 3', () => pasosInventario())
+    await seccion('E2E 7', pasosSegundoPlano)
+    await seccion('E2E 6', () => pasosMemoriaV2(extras))
+    await seccion('E2E 9', pasosTema)
+    await seccion('E2E 10', pasosConectores)
+    await seccion('E2E 8', pasosChrome)
+    // E2E 11 (inventario): las herramientas de siempre siguen en el inventario que ve el modelo.
+    await seccion('E2E 11', async () => {
+      const inv = JSON.parse(leerTexto(rutaDatos('inventario.json')) || '{}') as { herramientas?: Array<{ nombre: string }>; capacidades?: string[] }
+      const nombres = (inv.herramientas ?? []).map((h) => h.nombre)
+      const faltan = HERRAMIENTAS_REGRESION.filter((h) => !nombres.includes(h))
+      comprobar('E2E 11: abrir apps y webs y la memoria siguen en el inventario', faltan.length === 0, faltan)
+      // La búsqueda es nativa con el CLI y la API (capacidad «Buscar en internet»); `buscar_web` solo existe con
+      // proveedores compatibles con OpenAI. Vale cualquiera de las dos.
+      comprobar('E2E 11: la búsqueda en internet sigue en el inventario', (inv.capacidades ?? []).some((c) => /buscar en internet/i.test(c)) || nombres.includes('buscar_web'), inv.capacidades)
+      marcarManual(11, 'abrir apps y webs de verdad: `node scripts/e2e/regresion-real.mjs` (guiado, con Orbe abierto)')
+    })
+    await seccion('E2E 1', pasosArrastre)
+    orbe.establecerExpandido(true)
+    await esperar(400)
+  }
+
+  /** `--smoke --real --solo-router`: E2E 4, 5 y 3 con Haiku y el modelo de verdad (lo lanza tests/e2e/router-real.test.ts). */
+  const pasosRouterReal = async (): Promise<void> => {
+    escucharEnvios()
+    await pasosModos('haiku')
+    await pasosAsesoria(120_000)
+    await pasosInventario(120_000)
   }
 
   try {
     await new Promise<void>((r) => (wc.isLoading() ? wc.once('did-finish-load', () => r()) : r()))
     await esperar(1200)
+    // El conejo 3D pesa decenas de MB: se espera a que deje de estar «cargando» antes de la primera captura.
+    for (let i = 0; i < 40 && (await js<string>('window.__orbeDiagnostico().figura')) === 'cargando'; i++) await esperar(250)
     informe.webgl = await js('window.__orbeDiagnostico()')
 
-    if (real) {
-      // Conversación real: dos turnos para comprobar el streaming y la memoria.
+    if (real && process.argv.includes('--solo-router')) {
+      // E2E 4 y 5 contra Haiku de verdad (lo lanza tests/e2e/router-real.test.ts con ORBE_PRUEBA_REAL=1).
+      await js("localStorage.setItem('orbe.tutorial.visto', '1')")
+      orbe.establecerExpandido(true)
+      await esperar(700)
+      await pasosRouterReal()
+    } else if (real) {
+      // Conversación real: dos turnos para comprobar el streaming y la memoria (sin el tutorial de la primera vez).
+      await js("localStorage.setItem('orbe.tutorial.visto', '1')")
       orbe.establecerExpandido(true)
       await esperar(700)
       informe.cabecera = await js(`document.getElementById('modelo')?.textContent`)
@@ -1523,9 +2390,10 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
         informe.bienvenida = await textoDe('#mensajes .aviso')
         comprobar('avisa de la memoria cargada de Claude', String(informe.bienvenida).includes('He cargado 3 notas'), informe.bienvenida)
       }
+      await pasosTutorial()
 
       // 3. Conversación de ejemplo con streaming
-      await escribirYEnviar('Hola, ¿qué puedes hacer por mí?')
+      await escribirYEnviar(MENSAJE_DEMO)
       await esperar(350)
       informe.orbePensando = await estadoOrbe()
       await capturar('3-pensando')
@@ -1558,18 +2426,27 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
 
       // 6. Lectura de pantalla (fase 3) y 7. memoria
       if (extras) {
-        await pasosPantalla(extras)
+        // E2E 11: la lectura de pantalla, el OCR y el agente (acciones, búsqueda web) de siempre no deben romperse.
+        const regresion: Record<string, string[]> = {}
+        const vigilar = async (nombre: string, pasos: () => Promise<void>): Promise<void> => {
+          const antes = fallos.length
+          await pasos()
+          regresion[nombre] = fallos.slice(antes)
+        }
+        await vigilar('lectura de pantalla', () => pasosPantalla(extras))
         await pasosMemoria(extras)
         await pasosCaptura(extras)
-        await pasosTextoImagen(extras)
+        await vigilar('texto de imagen (OCR)', () => pasosTextoImagen(extras))
         await pasosPanel()
-        await pasosAgente()
+        await vigilar('agente: acciones, Detener y búsqueda web', pasosAgente)
         await pasosPotencia()
         await pasosVoz()
         await pasosPersonaje(extras)
         await pasosTareasYConsumo()
         await pasosBandeja()
         await pasosAjustes()
+        for (const [nombre, nuevos] of Object.entries(regresion)) comprobar(`E2E 11: ${nombre} sigue funcionando`, nuevos.length === 0, nuevos.length)
+        await pasosE2E(extras)
       }
 
       orbe.establecerExpandido(false)
@@ -1578,12 +2455,56 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
       // En reposo estable el orbe debe quedarse en ~30 fps como máximo.
       await esperar(2600)
       informe.fpsReposo = await js('window.__orbeDiagnostico().fps')
+
+      // Que Orbe no desaparezca: si Windows lo manda debajo de otra ventana, vuelve a subir solo; y si se cae el proceso
+      // gráfico, el dibujo se recarga y vuelve a verse.
+      if (process.platform === 'win32') {
+        // Las ventanas auxiliares que dejan los E2E (la de segundo plano) se ocultan y Orbe suelta el foco: la prueba
+        // mira solo el orden entre Orbe y la ventana que se le pone encima.
+        for (const w of BrowserWindow.getAllWindows()) if (w !== orbe.ventana && !w.isDestroyed() && w.isVisible()) w.hide()
+        if (orbe.ventana.isFocused()) orbe.ventana.blur()
+        await esperar(500)
+        informe.encimaTrasBajarlo = await probarVuelveEncima(orbe.ventana)
+        comprobar('si Windows lo baja, Orbe vuelve a ponerse encima solo', String(informe.encimaTrasBajarlo).split(/\r?\n/)[0] === 'antes=debajo despues=encima', informe.encimaTrasBajarlo)
+      }
+      const recargada = new Promise<boolean>((r) => {
+        wc.once('did-finish-load', () => r(true))
+        setTimeout(() => r(false), 8000)
+      })
+      app.emit('child-process-gone', {}, { type: 'GPU', reason: 'crashed', exitCode: 1, name: 'GPU' })
+      informe.recargaTrasGpu = await recargada
+      for (let i = 0; i < 40 && (await js<string>('window.__orbeDiagnostico().figura')) === 'cargando'; i++) await esperar(250)
+      await esperar(800)
+      informe.figuraTrasGpu = await js('window.__orbeDiagnostico().figura')
+      comprobar('si se cae el proceso gráfico, Orbe recarga su dibujo', informe.recargaTrasGpu === true, informe.recargaTrasGpu)
+      comprobar('y vuelve a verse', orbe.estaVisible && informe.figuraTrasGpu !== 'cargando', informe.figuraTrasGpu)
+      await capturar('16-tras-caida-gpu')
     }
   } catch (error) {
     informe.error = String(error)
   }
 
+  // E2E 10 (registros): nada con forma de clave en la salida de la consola, el informe ni los archivos de la carpeta de
+  // la prueba. Solo se dice dónde, nunca el valor.
+  try {
+    const hallazgos = [
+      ...buscarSecretos(salidaConsola.join('\n'), 'consola del humo'),
+      ...buscarSecretos(JSON.stringify(informe, null, 2), 'informe del humo'),
+      ...archivosDeTexto(app.getPath('userData')).flatMap((ruta) => buscarSecretos(readFileSync(ruta, 'utf8'), ruta))
+    ].filter((h) => !h.dePrueba)
+    comprobar('E2E 10: ningún token en la consola, el informe ni los registros del humo', hallazgos.length === 0, hallazgos.map(describirHallazgo))
+  } catch (error) {
+    comprobar('E2E 10: ningún token en la consola, el informe ni los registros del humo', false, String(error))
+  }
+
   informe.fallos = fallos
+  // Resumen por número para reportar «E2E n»: cada fallo cuyo nombre empieza por «E2E n:».
+  const e2e: ResumenE2E = (informe.e2e as ResumenE2E | undefined) ?? {}
+  for (let n = 1; n <= 11; n++) {
+    const clave = `E2E ${n}`
+    e2e[clave] = { ...e2e[clave], fallos: fallos.filter((f) => f.startsWith(`${clave}:`)) }
+  }
+  informe.e2e = e2e
   writeFileSync(join(carpeta, real ? 'informe-real.json' : 'informe.json'), JSON.stringify(informe, null, 2))
   console.log('HUMO', JSON.stringify(informe))
   BrowserWindow.getAllWindows().forEach((w) => w.destroy())

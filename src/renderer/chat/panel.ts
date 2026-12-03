@@ -7,8 +7,11 @@ import type {
   EventoPantalla,
   InfoChat,
   LecturaPantalla,
-  ResultadoEnvio
+  MensajeGuardado,
+  ResultadoEnvio,
+  EstadoActualizacion
 } from '../../shared/tipos'
+import type { TareaSegundoPlano } from '../../shared/segundo-plano' // v2:interfaz
 import { esPreguntaVisual } from '../../shared/visual'
 import { buscarProtocolo, frases, parteDeSituacion, perfilDe, pideParte, pideProtocolo, type PerfilIdentidad } from '../../shared/identidad'
 import { datosDelParte } from '../identidad/parte'
@@ -20,18 +23,20 @@ import { VistaAjustes } from '../ajustes/vista-ajustes'
 import { VistaMemoria } from '../memoria/vista-memoria'
 import { VistaUso } from '../uso/vista-uso'
 import { VistaMetricas } from '../metricas/vista-metricas'
-import { VistaTareas } from '../tareas/vista-tareas'
+import { VistaTareas, type PermisoTarea } from '../tareas/vista-tareas'
 import type { Avatar } from '../personaje/avatar'
 import { Dictado, type EstadoDictado } from '../voz/dictado'
 import { LectorVoz, type Sintesis } from '../voz/lector'
 import { ReproductorAudio } from '../voz/reproductor'
 import { MenuVoz } from '../voz/menu-voz'
+import { Tutorial, pideTutorial, tutorialVisto } from './tutorial'
 import { ConfirmacionCaptura, SugerenciaCaptura } from './captura-ui'
 import { MenuTextoImagen, type ModoImagen } from './ocr-ui'
 import { ConfirmacionAccion } from './confirmacion-accion'
 import { BarraContexto } from './contexto-ui'
 import { ListaMensajes, RespuestaEnCurso } from './mensajes'
 import { MenuPotencia } from './menu-potencia'
+import { MenuHistorial } from './menu-historial'
 
 interface TurnoEnCurso {
   id: string
@@ -61,6 +66,8 @@ export class PanelChat {
   private readonly botonCapturar: HTMLButtonElement
   private readonly confirmacion: ConfirmacionCaptura
   private readonly confirmacionAccion: ConfirmacionAccion
+  /** El permiso de una tarea de fondo que enseña ahora la tarjeta, si lo hay. */
+  private permisoTareaVisible: string | null = null
   private readonly botonDetenerAccion: HTMLButtonElement
   private readonly botonDetenerOrbe: HTMLButtonElement
   private readonly sugerencia: SugerenciaCaptura
@@ -72,6 +79,7 @@ export class PanelChat {
   private readonly lector: LectorVoz
   private readonly menuVoz: MenuVoz
   private readonly menuPotencia: MenuPotencia
+  private readonly menuHistorial: MenuHistorial
   private readonly dictado: Dictado
   /** La línea de estado muestra ahora «Grabando…» o «Transcribiendo…» (y no un error que no debe borrarse). */
   private mostrandoDictado = false
@@ -87,7 +95,6 @@ export class PanelChat {
   private readonly botonTareas: HTMLButtonElement
   private readonly botonUso: HTMLButtonElement
   private readonly botonAjustes: HTMLButtonElement
-  private readonly botonFijar: HTMLButtonElement
   private readonly lineaEstado: HTMLElement
   private turno: TurnoEnCurso | null = null
   private temporizadorReposo = 0
@@ -98,6 +105,7 @@ export class PanelChat {
   private inicioLectura = 0
   /** Quién habla (Orbe o una identidad propia como Atlas): lo dice el proceso principal al arrancar. */
   private perfil: PerfilIdentidad = perfilDe({ id: 'orbe', nombre: '', trato: '' })
+  private readonly tutorial: Tutorial
 
   constructor(
     private readonly orbe: Avatar,
@@ -105,7 +113,8 @@ export class PanelChat {
   ) {
     const porId = <T extends HTMLElement>(id: string): T => raiz.getElementById(id) as T
 
-    this.lista = new ListaMensajes(porId('mensajes'), porId('vacio'))
+    this.lista = new ListaMensajes(porId('mensajes'))
+    this.tutorial = new Tutorial(porId('panel'), orbe, () => this.entrada.enfocar())
     this.botonEnviar = porId('enviar')
     this.botonLeer = porId('leer')
     this.botonMemoria = porId('memoria-boton')
@@ -117,6 +126,7 @@ export class PanelChat {
       (que) => {
         if (que === 'uso') void this.alternarUso()
         else if (que === 'memoria') void this.alternarMemoria()
+        else if (que === 'tutorial') this.iniciarTutorial()
         else {
           // Voz y fondo son menús sobre el chat: se vuelve a él y se abre el menú de su botón (oculto en la barra).
           this.volverAlChat()
@@ -134,13 +144,22 @@ export class PanelChat {
     this.botonMetricas = porId('metricas-boton')
     this.botonTareas = porId('tareas-boton')
     const insignia = porId('tareas-insignia')
-    this.tareas = new VistaTareas(porId('tareas'), () => this.cerrarTareas(), (n) => {
+    this.tareas = new VistaTareas(porId('tareas'), () => this.cerrarTareas(), (n, primero) => {
       insignia.hidden = n === 0
       insignia.textContent = String(n)
+      this.permisoDeTarea(primero)
     })
-    this.botonFijar = porId('fijar-boton')
     this.lineaEstado = porId('estado-linea')
     this.botonCapturar = porId('capturar')
+    // «Investigar a fondo»: deja el encabezado en la caja y el modelo usa investigar_a_fondo (propone el plan antes).
+    porId('investigar-boton').addEventListener('click', () => {
+      const caja = porId<HTMLTextAreaElement>('entrada')
+      const PREFIJO = 'Investiga a fondo: '
+      if (!caja.value.startsWith(PREFIJO)) caja.value = PREFIJO + caja.value
+      caja.focus()
+      caja.setSelectionRange(caja.value.length, caja.value.length)
+      caja.dispatchEvent(new Event('input', { bubbles: true }))
+    })
     this.botonTextoImagen = porId('texto-imagen')
     this.menuTextoImagen = new MenuTextoImagen(this.botonTextoImagen, porId('texto-imagen-menu'), (modo, origen) => void this.leerImagen(modo, origen))
     this.botonMicro = porId('microfono')
@@ -162,6 +181,7 @@ export class PanelChat {
     })
     this.menuVoz = new MenuVoz(porId('voz-boton'), porId('voz-menu'), this.lector)
     this.menuPotencia = new MenuPotencia(porId('potencia-boton'), porId('potencia-menu'))
+    this.menuHistorial = new MenuHistorial(porId('historial-boton'), porId('historial-menu'), (m) => void this.nuevaConversacion(m))
     // Si no hay voz neuronal configurada, el motor neuronal que quedara guardado se ignora y se habla con Windows.
     void window.orbe
       .vozInfo()
@@ -221,9 +241,72 @@ export class PanelChat {
     marcarChat()
     this.botonAjustes.addEventListener('click', () => void this.alternarAjustes())
     porId('cerrar-boton').addEventListener('click', () => window.orbe.alternar())
-    this.botonFijar.addEventListener('click', () => void this.alternarFijado())
-    void this.mostrarFijado()
     porId('nueva').addEventListener('click', () => void this.nuevaConversacion())
+    // Modo auto: el agente solo pide permiso para lo de seguridad (enviar, publicar, borrar, lo peligroso).
+    const auto = porId('auto-boton')
+    const pintarAuto = (activo: boolean): void => {
+      auto.setAttribute('aria-pressed', String(activo))
+      auto.title = activo
+        ? 'Modo auto: activado. Hago todo sin preguntar, salvo pagos y compras; contraseñas y bancos siguen bloqueados.'
+        : 'Modo auto: apagado (pide permiso según tus reglas)'
+    }
+    void window.orbe.autoInfo().then(pintarAuto)
+    auto.addEventListener('click', () => void window.orbe.autoFijar(auto.getAttribute('aria-pressed') !== 'true').then(pintarAuto))
+    // «🔒 Privado» (A.7): lo eliges tú. Cada cambio empieza conversación nueva; la privada no pasa por la memoria.
+    const privado = porId('privado-boton')
+    const pintarPrivado = (activo: boolean): void => {
+      privado.setAttribute('aria-pressed', String(activo))
+      privado.title = activo ? 'Privado: activado. Responde solo el modelo local de este PC, sin herramientas ni memoria.' : 'Privado: apagado (responde el cerebro profundo)'
+      porId('privado-chip').hidden = !activo
+    }
+    void window.orbe.privadoInfo().then(pintarPrivado)
+    // v2:interfaz — la tarea en segundo plano: un chip pequeño que dice si trabaja o terminó y abre su ventana. Oculto
+    // si no hay tarea. Los métodos llegan con la parte de segundo plano: hasta entonces, el chip no aparece.
+    const segundoPlano = porId('segundo-plano-boton') as HTMLButtonElement
+    const TEXTO_SEGUNDO_PLANO: Record<TareaSegundoPlano['estado'], string> = {
+      trabajando: 'En segundo plano…',
+      esperando_permiso: 'Segundo plano: pide permiso',
+      terminada: 'Segundo plano: terminada',
+      fallida: 'Segundo plano: falló',
+      detenida: 'Segundo plano: detenida'
+    }
+    window.orbe.alSegundoPlano?.((tarea) => {
+      segundoPlano.hidden = false
+      segundoPlano.dataset['estado'] = tarea.estado
+      segundoPlano.textContent = TEXTO_SEGUNDO_PLANO[tarea.estado] ?? 'Segundo plano'
+      segundoPlano.title = `${tarea.titulo} · abrir su ventana`
+    })
+    segundoPlano.addEventListener('click', () => window.orbe.segundoPlanoVentana?.(true))
+    // Versión nueva: se ve el progreso de la descarga y, al terminar, «Instalar» (cierra Orbe y lo vuelve a abrir).
+    const actualizar = porId('actualizar-boton') as HTMLButtonElement
+    let estadoAct: EstadoActualizacion = { fase: 'nada' }
+    const pintarAct = (e: EstadoActualizacion): void => {
+      estadoAct = e
+      actualizar.hidden = e.fase === 'nada'
+      actualizar.disabled = e.fase === 'descargando'
+      actualizar.textContent =
+        e.fase === 'descargando' ? `Descargando ${e.version}… ${e.progreso} %` : e.fase === 'lista' ? `Instalar ${e.version}` : e.fase === 'aviso' ? `Orbe ${e.version} disponible` : ''
+      actualizar.title =
+        e.fase === 'lista'
+          ? 'Descargada y comprobada (SHA-256). Al pulsar, Orbe se cierra, se instala y vuelve a abrirse.'
+          : e.fase === 'aviso'
+            ? 'Abrir la página de la versión nueva para descargarla'
+            : 'Bajando la versión nueva en segundo plano'
+    }
+    void window.orbe.actualizacionEstado().then(pintarAct)
+    window.orbe.alActualizacion(pintarAct)
+    actualizar.addEventListener('click', () => {
+      if (estadoAct.fase === 'lista') window.orbe.actualizacionInstalar()
+      else if (estadoAct.fase === 'aviso') window.orbe.abrirEnlace(estadoAct.pagina)
+    })
+    privado.addEventListener('click', () => {
+      const quiere = privado.getAttribute('aria-pressed') !== 'true'
+      void this.nuevaConversacion().then(async () => {
+        const activo = await window.orbe.privadoFijar(quiere)
+        pintarPrivado(activo)
+        this.lista.agregarAviso(activo ? 'Modo privado: hablas solo con el modelo local de tu PC. Sin herramientas, sin internet y sin memoria.' : 'Modo privado apagado: vuelve a responder el cerebro profundo.')
+      })
+    })
 
     // Los enlaces de las respuestas se abren en el navegador, nunca dentro de Orbe.
     porId('mensajes').addEventListener('click', (e) => {
@@ -234,25 +317,24 @@ export class PanelChat {
     })
 
     window.orbe.alEventoChat((evento) => this.alEvento(evento))
+    // v2:interfaz — el Cerebro avisa del modo antes de cada respuesta; sin aviso no se pinta etiqueta.
+    window.orbe.alModo((aviso) => this.turno?.respuesta.ponerModo(aviso))
     window.orbe.alEventoPantalla((evento) => this.alEventoPantalla(evento))
+    window.orbe.alPreguntaChrome((texto) => this.alPedirEnvio(texto)) // v2:integración
     window.orbe.alOrdenApp((orden) => {
       if (orden === 'nueva-conversacion') void this.nuevaConversacion()
     })
-    void this.mostrarInfo(porId('modelo'))
+    // El nombre del modelo ya no va en la cabecera (decisión del usuario): solo en Configuración, #ajustes-modelo.
+    void this.mostrarInfo()
     this.actualizarBoton()
   }
 
-  private async mostrarInfo(chip: HTMLElement): Promise<void> {
+  private async mostrarInfo(): Promise<void> {
     try {
       const info: InfoChat | null = await window.orbe.chatInfo()
-      if (!info) return
-      chip.textContent = info.modeloLegible
-      const via = { cli: 'el CLI de Claude', api: 'la API de Anthropic', openai: 'una API compatible con OpenAI' }[info.proveedor]
-      chip.title = `${info.modelo} · mediante ${via}`
-      chip.hidden = false
-      this.aplicarIdentidad(perfilDe(info.identidad))
+      if (info) this.aplicarIdentidad(perfilDe(info.identidad))
     } catch {
-      // Sin información no se muestra el chip; el chat funciona igual.
+      // Sin información, la identidad por defecto; el chat funciona igual.
     }
   }
 
@@ -362,30 +444,6 @@ export class PanelChat {
     this.entrada.enfocar()
   }
 
-  private pintarFijado(fijado: boolean): void {
-    this.botonFijar.setAttribute('aria-pressed', String(fijado))
-    this.botonFijar.title = fijado
-      ? 'Fijado: el panel se queda por encima de las demás ventanas (pulsa para soltarlo)'
-      : 'Suelto: otras ventanas pueden taparlo (pulsa para fijarlo encima)'
-  }
-
-  private async mostrarFijado(): Promise<void> {
-    try {
-      this.pintarFijado(await window.orbe.fijarPanel())
-    } catch {
-      // sin el dato, el botón se queda como está
-    }
-  }
-
-  private async alternarFijado(): Promise<void> {
-    try {
-      const ahora = this.botonFijar.getAttribute('aria-pressed') === 'true'
-      this.pintarFijado(await window.orbe.fijarPanel(!ahora))
-    } catch {
-      // no se pudo cambiar: el botón conserva su estado
-    }
-  }
-
   // -------------------------------------------------------------------------------------------
   // Memoria: gestor, conversación guardada y órdenes «recuerda que…»
   // -------------------------------------------------------------------------------------------
@@ -412,11 +470,26 @@ export class PanelChat {
     this.entrada.enfocar()
   }
 
+  /**
+   * Bandeja única de aprobaciones (N8): lo que pide una tarea de fondo sale en la misma tarjeta que los permisos del
+   * chat, si está libre. Cerrarla sin responder no cuenta como «no»: el permiso sigue esperando en Tareas.
+   */
+  private permisoDeTarea(p: PermisoTarea | undefined): void {
+    if (this.permisoTareaVisible && this.permisoTareaVisible !== p?.permiso.confirmacionId) this.confirmacionAccion.cancelar()
+    if (!p || this.turno || this.confirmacionAccion.visible) return
+    const id = p.permiso.confirmacionId
+    this.permisoTareaVisible = id
+    void this.confirmacionAccion.pedir({ ...p.permiso, titulo: `${p.tarea}: ${p.permiso.titulo}` }).then((respuesta) => {
+      if (this.permisoTareaVisible === id) this.permisoTareaVisible = null
+      if (respuesta !== null) void window.orbe.tareasResponder(p.tareaId, id, respuesta)
+    })
+  }
+
   /** Esc: si hay una confirmación de captura o el gestor de memoria abierto, los cierra y devuelve true (el panel se queda abierto). */
   alPulsarEscape(): boolean {
     if (this.menuTextoImagen.cerrarSiAbierto()) return true
     if (this.menuVoz.cerrarSiAbierto()) return true
-    if (this.menuPotencia.cerrarSiAbierto()) return true
+    if (this.menuPotencia.cerrarSiAbierto() || this.menuHistorial.cerrarSiAbierto()) return true
     if (this.dictado.grabando) {
       this.dictado.cancelar()
       return true
@@ -693,6 +766,10 @@ export class PanelChat {
     if (this.turno) return
     this.sugerenciaDescartada = false
     this.entrada.limpiar()
+    if (pideTutorial(texto)) {
+      this.iniciarTutorial()
+      return
+    }
     const burbuja = this.lista.agregarUsuario(texto)
     // «parte» y «protocolo …» los resuelve la propia identidad, sin gastar una llamada al modelo.
     if (!this.lectura) {
@@ -718,17 +795,33 @@ export class PanelChat {
     document.documentElement.dataset['identidad'] = perfil.id
     const titulo = document.querySelector('.panel-titulo')
     if (titulo) titulo.textContent = perfil.nombre
-    const vacio = document.querySelector('.vacio-titulo')
-    if (vacio && perfil.id !== 'orbe') vacio.textContent = `${perfil.nombre}, a su servicio.`
   }
 
   /** Al abrir el panel: una identidad propia da el parte de situación una vez al día, sin que se lo pidan. */
   alAbrirPanel(): void {
+    // La primera vez que se abre el panel, el recorrido guiado (y ese día sin parte, para no amontonar).
+    if (!tutorialVisto() && !this.turno) {
+      this.iniciarTutorial()
+      return
+    }
     if (this.perfil.id === 'orbe' || this.turno) return
     const hoy = new Date().toDateString()
     if (leerLocal('orbe.parte.dia') === hoy) return
     escribirLocal('orbe.parte.dia', hoy)
     void this.darParte()
+  }
+
+  /** El recorrido guiado sobre el chat (desde cualquier sección, se vuelve primero a la conversación). */
+  iniciarTutorial(): void {
+    this.volverAlChat()
+    this.tutorial.iniciar()
+  }
+
+  /** El Compañero lo dice en voz alta (ORBE_COMPANERO_VOZ=1), con la voz elegida en el menú de voz. */
+  decir(texto: string): void {
+    this.lector.empezar()
+    this.lector.anexar(texto)
+    this.lector.terminar()
   }
 
   /** Habla como la identidad: una respuesta local (sin modelo) que se pinta, se lee en voz alta y se acompaña con un gesto. */
@@ -856,7 +949,8 @@ export class PanelChat {
     if (this.lector.obtenerPrefs().autoenviar && !this.turno) this.entrada.enviar()
   }
 
-  async nuevaConversacion(): Promise<void> {
+  /** Empieza de cero o, con `abierta`, enseña una conversación reabierta del historial (el proceso principal ya la cargó). */
+  async nuevaConversacion(abierta?: MensajeGuardado[]): Promise<void> {
     this.cerrarMemoria()
     this.cerrarAjustes()
     this.confirmacion.cancelar()
@@ -869,12 +963,19 @@ export class PanelChat {
     turno?.respuesta.descartarSiVacia()
     this.ocultarEstado()
     this.descartarContexto()
-    try {
-      await window.orbe.chatNueva()
-    } catch {
-      // Si el proceso principal no responde, igualmente se limpia la vista.
+    if (!abierta) {
+      try {
+        await window.orbe.chatNueva()
+      } catch {
+        // Si el proceso principal no responde, igualmente se limpia la vista.
+      }
     }
     this.lista.limpiar()
+    for (const m of abierta ?? []) {
+      if (m.rol === 'usuario') this.lista.agregarUsuario(m.texto)
+      else this.lista.agregarRespuestaGuardada(m.texto)
+    }
+    if (abierta) this.lista.agregarAviso('Conversación reabierta del historial. Sigue donde la dejaste.')
     this.cambiarEstadoOrbe('reposo')
     this.actualizarBoton()
     this.entrada.enfocar()
@@ -923,8 +1024,8 @@ export class PanelChat {
       case 'confirmar': {
         const { confirmacion } = evento
         void this.confirmacionAccion.pedir(confirmacion).then((permitir) => {
-          // Si el turno ya terminó (o se detuvo) la respuesta no tiene a quién llegar.
-          if (this.turno?.id === turno.id) window.orbe.chatConfirmar(turno.id, confirmacion.confirmacionId, permitir)
+          // Si el turno ya terminó (o se detuvo) la respuesta no tiene a quién llegar. Cerrarla sin responder es «no».
+          if (this.turno?.id === turno.id) window.orbe.chatConfirmar(turno.id, confirmacion.confirmacionId, permitir ?? false)
         })
         break
       }
@@ -960,6 +1061,7 @@ export class PanelChat {
     turno.conAcciones = true
     this.ocultarEstado()
     turno.respuesta.agregarAccion(accion)
+    window.dispatchEvent(new CustomEvent('orbe:accion', { detail: accion }))
     if (accion.estado === 'en_curso') {
       this.cambiarEstadoOrbe('actuando')
     } else {

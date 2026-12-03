@@ -14,6 +14,8 @@ export const TAM_COLAPSADO = { width: 150, height: 150 }
  */
 export const TAM_EXPANDIDO = { width: 380, height: 654 }
 export const MARGEN_ESQUINA = 16
+/** Ventana con el bocadillo del Compañero: el personaje en su esquina y el globo encima o debajo. */
+export const TAM_BOCADILLO = { width: 320, height: 300 }
 
 /** Lo que la ventana expandida mide de más que el panel: la parte del personaje (654 - 520). */
 export const ALTO_EXTRA_ORBE = 134
@@ -56,6 +58,40 @@ export function dentroDe(rect: Rect, area: Rect): Rect {
   return { ...rect, x, y }
 }
 
+/**
+ * Lo que la caja del orbe plegado puede salirse del área de trabajo: es un cuadrado de 150 px y el conejo no llega a
+ * sus bordes (es transparente al ratón fuera de su centro). Sin esta holgura el conejo se quedaba a ~25 px del borde
+ * de la pantalla y «rebotaba» al soltarlo allí.
+ */
+export const HOLGURA_ORBE = { x: 24, arriba: 0, abajo: 6 }
+
+/** Como `dentroDe`, pero para el orbe plegado: deja salir solo su margen transparente (ver HOLGURA_ORBE). */
+export function dentroDeOrbe(rect: Rect, area: Rect): Rect {
+  const h = HOLGURA_ORBE
+  return dentroDe(rect, { x: area.x - h.x, y: area.y - h.arriba, width: area.width + 2 * h.x, height: area.height + h.arriba + h.abajo })
+}
+
+/**
+ * Dónde va la ventana mientras se arrastra: sigue al cursor con el mismo agarre y SIEMPRE con el tamaño que le dimos.
+ * El tamaño nunca se lee de vuelta de la ventana: con el escalado de Windows al 150 % `getBounds()` lo devuelve
+ * redondeado hacia arriba (150 → 151) y, reescrito en cada movimiento, la ventana crecía mientras se arrastraba.
+ */
+export function rectArrastre(cursor: { x: number; y: number }, agarre: { dx: number; dy: number }, tam: { width: number; height: number }): Rect {
+  return { width: tam.width, height: tam.height, x: Math.round(cursor.x - agarre.dx), y: Math.round(cursor.y - agarre.dy) }
+}
+
+/**
+ * Lleva x e y a un píxel físico entero. Al 150 % una x impar cae en medio píxel (565 × 1,5 = 847,5) y Windows redondea
+ * cada borde por su lado: la ventana de 150 pasa a medir 151 (medido con Electron 44 en el PC del usuario). El paso es
+ * el menor entero con paso × escala entero (1,5 → 2; 1,25 → 4); se cuenta desde el origen de la pantalla.
+ */
+export function alinearAPixel(rect: Rect, escala: number, origen: { x: number; y: number }): Rect {
+  let paso = 1
+  while (paso < 100 && Math.abs(paso * escala - Math.round(paso * escala)) > 1e-6) paso++
+  const alinear = (v: number, o: number): number => o + Math.round((v - o) / paso) * paso
+  return { ...rect, x: alinear(rect.x, origen.x), y: alinear(rect.y, origen.y) }
+}
+
 /** Esquina inferior derecha del área de trabajo, con un pequeño margen. */
 export function posicionPorDefecto(area: Rect): Rect {
   return {
@@ -80,7 +116,11 @@ export function disposicionExpandida(
   area: Rect,
   panel: TamPanel = TAM_PANEL_POR_DEFECTO
 ): DisposicionExpandida {
-  const tam = tamVentanaExpandida(limitarPanel(panel, area))
+  return anclarEn(colapsado, area, tamVentanaExpandida(limitarPanel(panel, area)))
+}
+
+/** Una ventana de tamaño `tam` que deja el orbe donde está y crece hacia el centro del área de trabajo. */
+export function anclarEn(colapsado: Rect, area: Rect, tam: { width: number; height: number }): DisposicionExpandida {
   const centroX = colapsado.x + colapsado.width / 2
   const centroY = colapsado.y + colapsado.height / 2
   const enMitadDerecha = centroX > area.x + area.width / 2

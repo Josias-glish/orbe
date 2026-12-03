@@ -1,28 +1,46 @@
-import { BrowserWindow, ipcMain, screen } from 'electron'
+import { BrowserWindow, app, ipcMain, screen } from 'electron'
 import { join } from 'node:path'
 import { CANALES, type EstadoVentana } from '../shared/tipos'
 import { guardarAjustes, leerAjustes } from './ajustes'
 import {
+  TAM_BOCADILLO,
+  alinearAPixel,
   TAM_COLAPSADO,
+  TAM_PANEL_POR_DEFECTO,
+  anclarEn,
   dentroDe,
+  dentroDeOrbe,
   disposicionExpandida,
   panelDeVentana,
   posicionPorDefecto,
+  rectArrastre,
   rectColapsadoDesde,
   redimensionar,
+  tamVentanaExpandida,
   type ModoRedimension,
   type DisposicionExpandida,
   type Rect
 } from './geometria'
 
+/** Cada cuánto se vuelve a pedir a Windows que Orbe esté encima de todo. */
+export const INTERVALO_ENCIMA_MS = 3000
+
 /** Controla la ventana flotante: creación, colapsar/expandir, arrastre y posición recordada. */
 export class VentanaOrbe {
   readonly ventana: BrowserWindow
+  /**
+   * De dónde sale el cursor durante un arrastre. Por defecto, el real; la prueba de humo lo sustituye para arrastrar
+   * sin mover el ratón de verdad. Nunca se usan las coordenadas que manda la página (ver arrastreInicio).
+   */
+  cursor: () => { x: number; y: number } = () => screen.getCursorScreenPoint()
   private expandido = false
+  /** Plegado, pero con el bocadillo del Compañero a la vista (la ventana crece sin moverse el personaje). */
+  private bocadillo = false
   private ancla: DisposicionExpandida['ancla'] = { horizontal: 'derecha', vertical: 'abajo' }
   /** Rectángulo de la ventana colapsada; es el que se recuerda entre sesiones. */
   private colapsado: Rect
-  private arrastre: { dx: number; dy: number } | null = null
+  /** Arrastre en curso: dónde se agarró la ventana (cursor menos esquina) y el último rectángulo que se le dio. */
+  private arrastre: { dx: number; dy: number; rect: Rect } | null = null
   /** Redimensión en curso: dónde empezó el puntero, cómo era la ventana y qué ejes se mueven. */
   private redimension: { x0: number; y0: number; inicial: Rect; modo: ModoRedimension } | null = null
   /**
@@ -31,13 +49,12 @@ export class VentanaOrbe {
    */
   private tamanoFijado: { width: number; height: number } | null = null
   /** El panel abierto se queda por encima de las demás ventanas. El orbe colapsado siempre lo está, para no perderlo. */
-  private fijada = leerAjustes().fijada !== false
 
   constructor(
     private readonly urlRenderer: string | null,
     private readonly rutaHtml: string
   ) {
-    this.colapsado = this.posicionInicial()
+    this.colapsado = this.alinear(this.posicionInicial())
 
     this.ventana = new BrowserWindow({
       ...this.colapsado,
@@ -71,6 +88,10 @@ export class VentanaOrbe {
     this.ventana.on('blur', () => this.reafirmarEncima())
     this.ventana.on('show', () => this.reafirmarEncima())
     screen.on('display-metrics-changed', () => this.reafirmarEncima())
+    // Plegado y sin tocarlo no recibe ninguno de esos eventos: el 17-nov estaba debajo de Chrome y la Terminal
+    // maximizados, con la marca de «encima» puesta, y solo volvió al pedirlo otra vez. Qué lo baja no está verificado.
+    const reafirmador = setInterval(() => this.reafirmarEncima(), INTERVALO_ENCIMA_MS)
+    this.ventana.once('closed', () => clearInterval(reafirmador))
 
     this.ventana.once('ready-to-show', () => this.ventana.showInactive())
     this.ventana.on('show', () => this.avisarVisibilidad(true))
@@ -78,14 +99,58 @@ export class VentanaOrbe {
     this.ventana.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     this.ventana.webContents.on('will-navigate', (evento) => evento.preventDefault())
 
-    this.registrarIpc()
+    // Sin página, la ventana transparente sigue «visible» pero no se ve nada: si el dibujo se cae o la página no
+    // carga (en desarrollo, el servidor de Vite caído), se vuelve a cargar sola hasta que funcione.
+    const recargar = (ms: number): void => {
+      setTimeout(() => {
+        if (!this.ventana.isDestroyed()) this.cargar()
+      }, ms)
+    }
+    this.ventana.webContents.on('render-process-gone', (_e, d) => {
+      console.error('El dibujo de Orbe se cayó; se recarga:', d.reason)
+      // La página nueva arranca pidiendo «transparente al ratón» con su propio reenvío de movimientos: si el estado se
+      // quedara en el de la página caída, esa petición no haría nada y el orbe no volvería a responder al ratón.
+      this.interactivo = true
+      if (!this.ventana.isDestroyed()) this.ventana.setIgnoreMouseEvents(false)
+      recargar(1000)
+    })
+    // Si se cae el proceso de la tarjeta gráfica, Chromium lo relanza, pero la ventana transparente puede quedarse sin
+    // pintar: se recarga la página igual que cuando se cae el dibujo.
+    app.on('child-process-gone', (_e, d) => {
+      if (d.type !== 'GPU') return
+      console.error('El proceso gráfico de Orbe se cayó; se recarga el dibujo:', d.reason)
+      recargar(1500)
+    })
+    this.ventana.webContents.on('did-fail-load', (_e, codigo, descripcion, _url, principal) => {
+      if (!principal || codigo === -3) return // -3: carga anulada por otra, no es un fallo
+      console.error('La página de Orbe no cargó; se reintenta:', descripcion)
+      recargar(3000)
+    })
 
-    if (this.urlRenderer) void this.ventana.loadURL(this.urlRenderer)
-    else void this.ventana.loadFile(this.rutaHtml)
+    this.registrarIpc()
+    this.cargar()
+  }
+
+  private cargar(): void {
+    if (this.urlRenderer) void this.ventana.loadURL(this.urlRenderer).catch(() => undefined)
+    else void this.ventana.loadFile(this.rutaHtml).catch(() => undefined)
   }
 
   private areaDe(punto: { x: number; y: number }): Rect {
     return screen.getDisplayNearestPoint(punto).workArea
+  }
+
+  /** x e y en un píxel físico entero de la pantalla donde cae el centro (ver alinearAPixel). */
+  private alinear(rect: Rect): Rect {
+    const d = screen.getDisplayNearestPoint({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 })
+    return alinearAPixel(rect, d.scaleFactor, d.bounds)
+  }
+
+  /** Todo cambio de posición o tamaño pasa por aquí; devuelve lo que se fijó de verdad. */
+  private fijarBounds(rect: Rect): Rect {
+    const alineado = this.alinear(rect)
+    this.ventana.setBounds(alineado)
+    return alineado
   }
 
   /** Posición guardada si sigue cayendo en alguna pantalla; si no, la esquina inferior derecha. */
@@ -100,35 +165,27 @@ export class VentanaOrbe {
         const a = d.workArea
         return centro.x >= a.x && centro.x <= a.x + a.width && centro.y >= a.y && centro.y <= a.y + a.height
       })
-      if (visible) return dentroDe(rect, this.areaDe(centro))
+      if (visible) return dentroDeOrbe(rect, this.areaDe(centro))
     }
     return posicionPorDefecto(primaria)
   }
 
-  get estaFijada(): boolean {
-    return this.fijada
-  }
-
-  /** 'screen-saver' lo mantiene por encima de casi todo; suelto, el panel abierto se comporta como una ventana normal. */
+  /** 'screen-saver' lo mantiene por encima de casi todo, plegado o con el panel abierto (decisión del usuario: siempre fijado). */
   private aplicarNivel(): void {
-    if (this.ventana.isDestroyed()) return
-    if (!this.expandido || this.fijada) this.ventana.setAlwaysOnTop(true, 'screen-saver')
-    else this.ventana.setAlwaysOnTop(false)
+    if (!this.ventana.isDestroyed()) this.ventana.setAlwaysOnTop(true, 'screen-saver')
   }
 
-  /** Vuelve a poner Orbe por encima si le toca estarlo (orbe plegado, o panel fijado), sin robar el foco. */
+  /** Vuelve a poner Orbe por encima, sin robar el foco. */
   private reafirmarEncima(): void {
     if (this.ventana.isDestroyed() || !this.ventana.isVisible()) return
-    if (!this.expandido || this.fijada) {
-      this.ventana.setAlwaysOnTop(true, 'screen-saver')
-      this.ventana.moveTop()
-    }
+    this.ventana.setAlwaysOnTop(true, 'screen-saver')
+    this.ventana.moveTop()
   }
 
-  fijar(valor: boolean): void {
-    this.fijada = valor
-    guardarAjustes({ fijada: valor })
-    this.aplicarNivel()
+  /** El tamaño que le hemos dado a la ventana (nunca el que devuelve Windows, que viene redondeado). */
+  private tamanoActual(): { width: number; height: number } {
+    if (this.expandido) return this.tamanoFijado ?? tamVentanaExpandida(TAM_PANEL_POR_DEFECTO)
+    return this.bocadillo ? TAM_BOCADILLO : TAM_COLAPSADO
   }
 
   private estado(): EstadoVentana {
@@ -171,12 +228,32 @@ export class VentanaOrbe {
     else this.ventana.setIgnoreMouseEvents(true, { forward: true })
   }
 
+  /**
+   * Agranda la ventana plegada para el bocadillo (o la devuelve a su tamaño). Nunca da el foco ni mueve el personaje.
+   * Devuelve el ancla, para que el globo se ponga al otro lado; null si no puede (panel abierto u Orbe oculto).
+   */
+  mostrarBocadillo(valor: boolean): DisposicionExpandida['ancla'] | null {
+    if (this.ventana.isDestroyed() || this.expandido) return null
+    if (!valor) {
+      if (this.bocadillo) this.fijarBounds(this.colapsado)
+      this.bocadillo = false
+      return this.ancla
+    }
+    if (!this.ventana.isVisible()) return null
+    const d = anclarEn(this.colapsado, this.areaDe(this.colapsado), TAM_BOCADILLO)
+    this.bocadillo = true
+    this.ancla = d.ancla
+    this.fijarBounds(d.bounds)
+    return d.ancla
+  }
+
   establecerExpandido(valor: boolean): void {
     if (valor === this.expandido) return
+    this.bocadillo = false
     if (valor) {
       const disposicion = disposicionExpandida(this.colapsado, this.areaDe(this.colapsado), leerAjustes().panel)
       this.ancla = disposicion.ancla
-      this.ventana.setBounds(disposicion.bounds)
+      this.fijarBounds(disposicion.bounds)
       this.tamanoFijado = { width: disposicion.bounds.width, height: disposicion.bounds.height }
       this.expandido = true
       // Con el panel abierto se va a escribir: la ventana necesita el foco (también al abrir con el atajo).
@@ -184,7 +261,7 @@ export class VentanaOrbe {
     } else {
       this.expandido = false
       this.tamanoFijado = null
-      this.ventana.setBounds(this.colapsado)
+      this.fijarBounds(this.colapsado)
     }
     this.aplicarNivel()
     this.avisarEstado()
@@ -232,7 +309,7 @@ export class VentanaOrbe {
     if (!r) return
     const centro = { x: r.inicial.x + r.inicial.width / 2, y: r.inicial.y + r.inicial.height / 2 }
     const nuevo = redimensionar(r.inicial, this.ancla, { dx: x - r.x0, dy: y - r.y0 }, r.modo, this.areaDe(centro))
-    this.ventana.setBounds(nuevo)
+    this.fijarBounds(nuevo)
     this.tamanoFijado = { width: nuevo.width, height: nuevo.height }
   }
 
@@ -249,12 +326,6 @@ export class VentanaOrbe {
     // Al cerrar puede quedar un mensaje en vuelo: con la ventana destruida, leer webContents lanza y tumba el proceso.
     const propia = (evento: Electron.IpcMainEvent): boolean =>
       !this.ventana.isDestroyed() && evento.sender === this.ventana.webContents
-
-    ipcMain.handle(CANALES.ventanaFijar, (evento, valor: unknown): boolean => {
-      if (!propia(evento as unknown as Electron.IpcMainEvent)) throw new Error('Remitente no autorizado')
-      if (typeof valor === 'boolean') this.fijar(valor)
-      return this.fijada
-    })
 
     ipcMain.on(CANALES.alternar, (evento) => {
       if (propia(evento)) this.alternar()
@@ -280,28 +351,34 @@ export class VentanaOrbe {
       if (propia(evento)) this.redimensionarFin()
     })
 
-    ipcMain.on(CANALES.arrastreInicio, (evento, x: number, y: number) => {
+    // Las coordenadas que manda la interfaz (screenX/screenY) se ignoran: el cursor se lee aquí, en el mismo sistema
+    // de coordenadas que usa setBounds. Con dos pantallas de distinto escalado, las de la página pueden no coincidir
+    // con las de Electron (no verificado con dos monitores reales); así no puede haber salto al cruzar de una a otra.
+    ipcMain.on(CANALES.arrastreInicio, (evento) => {
       if (!propia(evento)) return
+      // Arrastrar con el bocadillo a la vista: primero vuelve a ser solo el personaje.
+      if (this.bocadillo) this.mostrarBocadillo(false)
+      const cursor = this.cursor()
       const [wx, wy] = this.ventana.getPosition()
-      this.arrastre = { dx: x - wx, dy: y - wy }
+      this.arrastre = { dx: cursor.x - wx, dy: cursor.y - wy, rect: { ...this.tamanoActual(), x: wx, y: wy } }
     })
 
-    ipcMain.on(CANALES.arrastreMover, (evento, x: number, y: number) => {
+    ipcMain.on(CANALES.arrastreMover, (evento) => {
       if (!propia(evento) || !this.arrastre) return
-      // setBounds con el tamaño fijo evita la deriva de tamaño de setPosition con escalado fraccionario.
-      const actual = this.ventana.getBounds()
-      const destino = { ...actual, x: Math.round(x - this.arrastre.dx), y: Math.round(y - this.arrastre.dy) }
-      this.ventana.setBounds(destino)
+      this.arrastre.rect = rectArrastre(this.cursor(), this.arrastre, this.tamanoActual())
+      this.arrastre.rect = this.fijarBounds(this.arrastre.rect)
     })
 
     ipcMain.on(CANALES.arrastreFin, (evento) => {
       if (!propia(evento) || !this.arrastre) return
+      const { rect } = this.arrastre
       this.arrastre = null
-      const actual = this.ventana.getBounds()
-      const area = this.areaDe({ x: actual.x + actual.width / 2, y: actual.y + actual.height / 2 })
-      const ajustado = dentroDe(actual, area)
-      if (ajustado.x !== actual.x || ajustado.y !== actual.y) this.ventana.setBounds(ajustado)
-      this.colapsado = this.expandido ? rectColapsadoDesde(ajustado, this.ancla) : ajustado
+      // Se recoloca en el área de trabajo de la pantalla donde cae su centro (la de esa pantalla, no la principal).
+      const area = this.areaDe({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 })
+      const ajustado = this.alinear(this.expandido ? dentroDe(rect, area) : dentroDeOrbe(rect, area))
+      // Siempre, aunque no se mueva: al cruzar a una pantalla con otro escalado Windows reescala la ventana.
+      this.fijarBounds(ajustado)
+      this.colapsado = this.expandido ? this.alinear(rectColapsadoDesde(ajustado, this.ancla)) : ajustado
       guardarAjustes({ posicion: { x: this.colapsado.x, y: this.colapsado.y } })
     })
   }

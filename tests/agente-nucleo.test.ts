@@ -426,11 +426,18 @@ describe('ejecutarBucle', () => {
     expect(b.vueltas).toHaveLength(5) // 3 vueltas con pasos + 1 que pide de más + el resumen
   })
 
-  it('con el límite de 15 por defecto de la aplicación, el paso 16 ya no se ejecuta', async () => {
+  it('si el usuario pone ORBE_AGENTE_PASOS=15, el paso 16 ya no se ejecuta', async () => {
     const b = banco([pideHerramientas('x')])
     const r = await ejecutarBucle(b.opciones(15))
     expect(r.motivo).toBe('limite_pasos')
     expect(b.ejecutadas).toHaveLength(15)
+  })
+
+  it('sin tope (por defecto, B5): sigue más allá de los 15 pasos de antes hasta que el modelo termina', async () => {
+    const b = banco([...Array.from({ length: 40 }, () => pideHerramientas('x')), completo])
+    const r = await ejecutarBucle(b.opciones(Number.POSITIVE_INFINITY))
+    expect(r).toEqual({ motivo: 'completo', pasos: 40, pendientes: [] })
+    expect(b.vueltas.every((v) => !v.modo.sinHerramientas)).toBe(true)
   })
 
   it('una pausa de la API se continúa sin resultados nuevos', async () => {

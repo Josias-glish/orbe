@@ -87,6 +87,18 @@ export function registrarMemoria(ventana: BrowserWindow, servicio: ServicioMemor
     return { ok: true, estado: servicio.estado() }
   })
 
+  ipcMain.handle(CANALES.memoriaPropuesta, (e, id: unknown, aceptar: unknown): ResultadoMemoria => {
+    exigir(e)
+    if (typeof id !== 'string' || id.length > 300 || typeof aceptar !== 'boolean') return PETICION_INVALIDA
+    return servicio.resolverPropuesta(id, aceptar)
+  })
+
+  // Deshacer el último borrado (lo borrado está en `_archivo/`).
+  ipcMain.handle(CANALES.memoriaRecuperar, (e): ResultadoMemoria => {
+    exigir(e)
+    return servicio.recuperar()
+  })
+
   ipcMain.handle(CANALES.memoriaVaciar, (e): ResultadoMemoria => {
     exigir(e)
     return servicio.vaciar()

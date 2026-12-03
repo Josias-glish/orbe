@@ -9,7 +9,7 @@ export type NivelPermiso = 'libre' | 'confirmar'
 /** Lo que la política decide sobre una llamada concreta, antes de ejecutarla. */
 export type Decision =
   | { tipo: 'permitir' }
-  | ({ tipo: 'confirmar' } & Pick<PeticionConfirmacion, 'titulo' | 'detalle' | 'peligrosa'>)
+  | ({ tipo: 'confirmar' } & Pick<PeticionConfirmacion, 'titulo' | 'detalle' | 'peligrosa' | 'etiquetaPermitir' | 'porTarea' | 'revision'>)
   /** No se puede hacer ni con permiso: el agente debe parar y pedirle al usuario que lo haga él. */
   | { tipo: 'prohibir'; motivo: string }
 
@@ -33,6 +33,8 @@ export interface ContextoHerramienta {
   vigilar(): void
   /** El usuario permitió que el agente llegue a localhost y a redes privadas (ORBE_PERMITIR_LOCAL). */
   permitirLocal: boolean
+  /** Si no está vacía, las herramientas web solo abren estos dominios y sus subdominios (ORBE_DOMINIOS). */
+  dominios?: readonly string[]
 }
 
 export interface ResultadoEjecucion {
@@ -44,6 +46,8 @@ export interface ResultadoEjecucion {
   externo?: { origen: string; url?: string }
   /** De dónde salió la información: se enseña como enlaces bajo la respuesta. */
   fuentes?: Array<{ titulo: string; url: string }>
+  /** Una captura (JPEG en base64, solo en memoria) que el modelo ve junto al texto. */
+  imagen?: string
 }
 
 export interface Herramienta<T = unknown> {
@@ -57,6 +61,8 @@ export interface Herramienta<T = unknown> {
    * en vez de `nivel`; las herramientas sin conector no la llevan y siguen como siempre.
    */
   accion?: string
+  /** Si la acción depende de la entrada (p. ej. una acción de Composio por su nombre), la da esta función. */
+  accionDe?(entrada: unknown): string
   /** Comprueba y limpia lo que mandó el modelo; nunca se ejecuta nada con entrada sin validar. */
   validar(entrada: unknown): Validacion<T>
   /** La línea del chat («Buscando: tiempo en Lima»). */
@@ -64,6 +70,8 @@ export interface Herramienta<T = unknown> {
   /** Afina el permiso según los parámetros (p. ej. un clic en «Comprar»). Sin respuesta vale `nivel`. */
   clasificar?(entrada: T): Decision | undefined
   ejecutar(entrada: T, ctx: ContextoHerramienta): Promise<ResultadoEjecucion>
+  /** Tope propio de lo que devuelve al modelo (por defecto MAX_RESULTADO); solo para resultados que el usuario pidió enteros. */
+  maxResultado?: number
 }
 
 /**
@@ -87,6 +95,8 @@ export interface ResultadoLlamada {
   id: string
   contenido: string
   esError: boolean
+  /** Captura en JPEG base64 que acompaña al resultado (pc_mirar). */
+  imagen?: string
 }
 
 /** Da forma a una herramienta con parámetros tipados para guardarla en un registro común. */

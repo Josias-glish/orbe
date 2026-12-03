@@ -122,8 +122,8 @@ export class Personaje3D implements Avatar {
     this.escena.add(this.pivote)
 
     this.escucharGestos()
-    new ResizeObserver(() => this.ajustarTamano()).observe(contenedor)
-    document.addEventListener('visibilitychange', () => this.fijarVisible(!document.hidden))
+    this.observador.observe(contenedor)
+    document.addEventListener('visibilitychange', this.alCambiarVisibilidad)
   }
 
   /** Carga el modelo; si falla (sin WebGL, GLB dañado…), rechaza y la interfaz usa el personaje dibujado. */
@@ -198,9 +198,19 @@ export class Personaje3D implements Avatar {
     const rayo = new Raycaster()
     for (const lado of [-1, 1]) {
       const x = lado * lentes.x * ancho
-      rayo.set(new Vector3(x, y, caja.max.z + 1), new Vector3(0, 0, -1))
-      const impacto = rayo.intersectObject(modelo, true)[0]
-      const z = (impacto?.point.z ?? caja.max.z) + 0.004
+      // El cristal es curvo y la pantalla plana: se pone delante del punto más saliente de todo el cristal (no solo
+      // del centro), o la parte que sobresale tapa medio ojo con un corte vertical.
+      let zMax = -Infinity
+      for (let i = 0; i <= 4; i++) {
+        for (let j = 0; j <= 2; j++) {
+          const px = x + (i / 4 - 0.5) * lentes.ancho * ancho * 0.9
+          const py = y + (j / 2 - 0.5) * lentes.alto * alto * 0.9
+          rayo.set(new Vector3(px, py, caja.max.z + 1), new Vector3(0, 0, -1))
+          const impacto = rayo.intersectObject(modelo, true)[0]
+          if (impacto) zMax = Math.max(zMax, impacto.point.z)
+        }
+      }
+      const z = (Number.isFinite(zMax) ? zMax : caja.max.z) + 0.004
       const lienzo = document.createElement('canvas')
       lienzo.width = 192
       lienzo.height = 96
@@ -224,6 +234,9 @@ export class Personaje3D implements Avatar {
     this.camara.position.set(0, centroY, caja.max.z + distancia)
     this.camara.lookAt(0, centroY, 0)
   }
+
+  private readonly observador = new ResizeObserver(() => this.ajustarTamano())
+  private readonly alCambiarVisibilidad = (): void => this.fijarVisible(!document.hidden)
 
   private ajustarTamano(): void {
     const r = this.contenedor.getBoundingClientRect()
@@ -302,6 +315,10 @@ export class Personaje3D implements Avatar {
 
   /** Libera la GPU (al cambiar de figura o si falla la carga). */
   destruir(): void {
+    // Al cambiar de diseño 3D sin reiniciar, la figura vieja no debe volver a dibujarse (visibilidad, tamaño).
+    this.visible = false
+    this.observador.disconnect()
+    document.removeEventListener('visibilitychange', this.alCambiarVisibilidad)
     this.detener()
     this.escena.traverse((o) => {
       const m = o as Mesh

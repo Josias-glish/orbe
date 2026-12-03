@@ -133,6 +133,12 @@ describe('construirPromptSistema', () => {
     expect(PROMPT_SISTEMA).toMatch(/No puedes guardar ni borrar recuerdos/)
   })
 
+  it('con agente, la regla de memoria es la de las herramientas memoria_* (borrar con confirmación, nunca claves)', () => {
+    const p = construirPromptSistema({ ahora, pasosAgente: Number.POSITIVE_INFINITY })
+    expect(p).not.toMatch(/No puedes guardar ni borrar recuerdos/)
+    expect(p).toMatch(/agrega o modifica recuerdos[\s\S]*memoria_borrar, que pide confirmación[\s\S]*Nunca guardes contraseñas, tokens ni claves/)
+  })
+
   it('describirFecha escribe el día de la semana y el mes en español, sin comas', () => {
     expect(describirFecha(new Date(2026, 0, 1))).toBe('jueves 1 de enero de 2026')
     expect(describirFecha(new Date(2026, 11, 25))).toBe('viernes 25 de diciembre de 2026')

@@ -10,8 +10,22 @@ import { MenuPersonaje } from './personaje/menu-personaje'
 import { Personaje } from './personaje/personaje'
 import { Sonidos, type Sonido } from './personaje/sonidos'
 import { disenoPorId } from '../shared/disenos'
+import { Bocadillo } from './companero'
+import { SO } from './sistema'
+
+// Oscuro siempre (decisión del usuario): no hay interruptor de tema. Lo marca aquí para los estilos y para QA.
+document.documentElement.dataset['tema'] = 'oscuro'
+
+// index.html trae los atajos de Windows; en macOS se escriben con ⌘ (el atajo es CommandOrControl).
+if (SO.nombre === 'macOS') {
+  const ayuda = document.querySelector('.vacio-ayuda')
+  if (ayuda) ayuda.innerHTML = `Escribe tu pregunta abajo.<br />Pulsa <kbd>${SO.atajoPanel}</kbd> para abrir o cerrar el panel.`
+  document.getElementById('leer')?.setAttribute('title', `Leer la pantalla y adjuntarla a tu próximo mensaje (${SO.atajoLeer})`)
+}
 
 const UMBRAL_ARRASTRE = 4
+/** Mantener pulsado sin mover no es un clic (ni medio doble clic): pulsar y mantener solo sirve para arrastrar. */
+const PULSACION_LARGA_MS = 500
 /** Elementos que reciben sus propios clics: no deben iniciar un arrastre de la ventana. */
 const INTERACTIVOS = 'button, a, input, textarea, summary, [data-no-arrastre]'
 
@@ -59,6 +73,11 @@ async function montarFigura(): Promise<void> {
       return
     } catch (e) {
       console.warn('[orbe] Personaje 3D no disponible:', e)
+      // Si el que falla es el diseño que cargó el usuario, se quita y vuelve el conejo (decisión del usuario).
+      if (recursos.propio) {
+        await window.orbe.disenoQuitar().catch(() => undefined)
+        return montarFigura()
+      }
       caja.classList.remove('con-3d')
       apariencia = 'personaje'
     }
@@ -87,6 +106,8 @@ try {
   // sin almacenamiento, encendidos hasta cerrar Orbe
 }
 const sonidos = new Sonidos(almacenSonidos)
+// El interruptor de sonidos vive en la configuración (Personaje y avisos).
+window.addEventListener('orbe:sonidos', (e) => sonidos.fijar((e as CustomEvent<boolean>).detail))
 const SONIDO_DEL_PERSONAJE: Record<string, Sonido> = { caricia: 'caricia', rueda: 'rueda', dormir: 'dormir', despertar: 'despertar' }
 document.addEventListener('orbe-personaje', (e) => {
   const s = SONIDO_DEL_PERSONAJE[(e as CustomEvent<string>).detail]
@@ -139,12 +160,14 @@ const figuraLista = montarFigura().then(() => {
     orbe,
     document.getElementById('personaje-boton') as HTMLButtonElement,
     document.getElementById('personaje-menu') as HTMLElement,
-    document.getElementById('actividad-insignia') as HTMLElement,
-    apariencia !== 'orbe',
-    sonidos
+    document.getElementById('actividad-insignia') as HTMLElement
   )
 })
 let menuPersonaje: MenuPersonaje | null = null
+// «Cargar tu diseño 3D» y «Volver al conejo» (Ajustes): con la figura 3D puesta se cambia al momento, sin reiniciar.
+window.addEventListener('orbe:figura', () => {
+  if (apariencia === '3d') void figuraLista.then(() => montarFigura())
+})
 window.orbe.alCursor((p) => orbe.mirarA(p.x, p.y))
 const panel = new PanelChat(orbe)
 void panel.restaurarConversacion()
@@ -156,16 +179,29 @@ const fondo = new FondoChat(
 )
 void fondo.iniciar()
 
+// Compañero: el bocadillo aparece con el panel plegado; [Profundizar] deja el tema escrito en el chat (no lo envía).
+const bocadillo = new Bocadillo(document.getElementById('bocadillo') as HTMLElement, (texto) => {
+  const entrada = document.getElementById('entrada') as HTMLTextAreaElement
+  entrada.value = texto
+  entrada.dispatchEvent(new Event('input', { bubbles: true }))
+})
+window.orbe.alCompanero(({ comentario, ancla }) => {
+  aplicarEstadoVentana({ expandido: false, ancla })
+  bocadillo.mostrar(comentario)
+  if (comentario.voz) panel.decir(comentario.texto)
+  orbe.expresar(comentario.tipo === 'animo' ? 'feliz' : 'curioso', 2500)
+})
+
 /** Distingue clic de arrastre sobre un elemento: el arrastre mueve la ventana, el clic ejecuta `alClic`. */
 function hacerArrastrable(elemento: HTMLElement, alClic?: () => void, gestos?: { alEmpezar(): void; alSoltar(): void }): void {
-  let inicio: { x: number; y: number } | null = null
+  let inicio: { x: number; y: number; t: number } | null = null
   let arrastrando = false
 
   elemento.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return
     if ((e.target as HTMLElement).closest(INTERACTIVOS)) return
     elemento.setPointerCapture(e.pointerId)
-    inicio = { x: e.screenX, y: e.screenY }
+    inicio = { x: e.screenX, y: e.screenY, t: performance.now() }
     arrastrando = false
   })
 
@@ -187,7 +223,7 @@ function hacerArrastrable(elemento: HTMLElement, alClic?: () => void, gestos?: {
     if (arrastrando) {
       window.orbe.arrastreFin()
       gestos?.alSoltar()
-    } else if (e.type === 'pointerup') alClic?.()
+    } else if (e.type === 'pointerup' && performance.now() - inicio.t < PULSACION_LARGA_MS) alClic?.()
     inicio = null
     arrastrando = false
     elemento.classList.remove('arrastrando')
@@ -244,6 +280,7 @@ function alClicPersonaje(): void {
 
 hacerArrastrable(caja, alClicPersonaje, {
   alEmpezar: () => {
+    bocadillo.cerrar('cerrar')
     orbe.reaccionar('arrastre')
     sonidos.tocar('sorpresa')
   },
@@ -267,7 +304,7 @@ function revisarZona(e: MouseEvent): void {
   const dentro = zonaInteractiva({
     arrastrando: botonesPulsados || caja.classList.contains('arrastrando') || cabecera.classList.contains('arrastrando'),
     sobrePanel: expandido && (objetivo?.closest('#panel') ?? null) !== null,
-    sobreBoton: (objetivo?.closest('#detener-orbe, #actividad-insignia') ?? null) !== null,
+    sobreBoton: (objetivo?.closest('#detener-orbe, #actividad-insignia, #bocadillo') ?? null) !== null,
     enCentro: enCentroPersonaje(e.clientX, e.clientY, caja.getBoundingClientRect())
   })
   if (dentro === interactivo) return
@@ -301,6 +338,7 @@ function aplicarEstadoVentana(estado: EstadoVentana): void {
   if (!estado.expandido && yaAbierto) sonidos.tocar('cerrar')
   yaAbierto = estado.expandido
   if (estado.expandido) {
+    bocadillo.cerrar('cerrar')
     // Abrir el panel es la señal de que se va a usar: se prepara el chat y se deja el cursor listo.
     orbe.reaccionar('abrir')
     sonidos.tocar('abrir')

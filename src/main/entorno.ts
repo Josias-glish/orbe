@@ -1,3 +1,4 @@
+import { PROVEEDORES, type ProveedorVision } from './vision/proveedores'
 import { existsSync, readFileSync } from 'node:fs'
 import { DISENOS } from '../shared/disenos'
 import { esIdIdentidad, type ConfigIdentidad } from '../shared/identidad'
@@ -51,20 +52,53 @@ export function leerArchivosEnv(rutas: string[]): LecturaEnv {
   return { valores, usados }
 }
 
+/** La API necesita el id completo. */
 export const MODELO_POR_DEFECTO = 'claude-sonnet-5-5'
+/**
+ * Con el CLI, el alias `sonnet`: según la documentación de Claude Code (code.claude.com/docs/en/model-config, consultada
+ * el 22-nov-2026) «resolve to the newest version on the Anthropic API», hoy Sonnet 5.5. Así sigue al último sin tocar Orbe.
+ */
+export const MODELO_CLI_POR_DEFECTO = 'sonnet'
 export const CONTEXTO_MAX_POR_DEFECTO = 8000
 export const ATAJO_PANEL_POR_DEFECTO = 'CommandOrControl+Shift+Space'
 export const ATAJO_LEER_POR_DEFECTO = 'CommandOrControl+Shift+Alt+Space'
+// Sin Ctrl+Alt: en los teclados en español es AltGr y escribiría símbolos.
+export const ATAJO_PAUSA_POR_DEFECTO = 'CommandOrControl+Shift+Backspace'
+/** Modelo por defecto de cada proveedor de visión; los de pago no tienen: hay que elegirlo en VISION_MODEL. */
+const MODELO_VISION: Record<ProveedorVision, string> = { ninguno: '', 'claude-cli': 'haiku', ollama: 'gemma3:4b', anthropic: '', openai: '', gemini: '', openrouter: '' }
 export const MEMORIA_MAX_POR_DEFECTO = 6000
 export const URL_OPENAI_POR_DEFECTO = 'https://api.openai.com/v1'
 /** El estilo por defecto de la voz neuronal: un mayordomo digital sereno y elegante (sin imitar a nadie en concreto). */
 export const INSTRUCCIONES_VOZ_POR_DEFECTO =
   'Habla en español con un tono sereno, elegante y ligeramente británico, como un mayordomo digital muy competente: ' +
   'voz grave y pausada, cortés, con un toque de ingenio discreto. Sin exagerar ni dramatizar.'
-export const ESFUERZO_POR_DEFECTO: Esfuerzo = 'medium'
+// Decisión del usuario (22-nov): Sonnet con esfuerzo alto; lo trivial lo responde Haiku por el router.
+export const ESFUERZO_POR_DEFECTO: Esfuerzo = 'high'
 export const ESFUERZOS: readonly Esfuerzo[] = NIVELES_ESFUERZO
-export const PASOS_AGENTE_POR_DEFECTO = 15
+/** Sin tope de pasos (B5, decisión del usuario del 22-nov): quedan Detener, los permisos y el vigilante de bucles. */
+export const PASOS_AGENTE_POR_DEFECTO = Number.POSITIVE_INFINITY
 export const BUSQUEDAS_MAX_POR_DEFECTO = 5
+
+export interface ConfigCompanero {
+  activo: boolean
+  /** Quién decide los comentarios: Llama en Ollama (local, por defecto) o Haiku por el CLI de Claude (tu suscripción). */
+  cerebro: 'ollama' | 'haiku'
+  /** Ollama, solo en 127.0.0.1 (API nativa, sin /v1). */
+  url: string
+  modelo: string
+  /** estricta = nada sale del PC · equilibrada = solo el título de la obra se consulta en Wikipedia. */
+  privacidad: 'estricta' | 'equilibrada'
+  intervalo: number
+  maxHora: number
+  /** «22:00-07:00» o vacío. */
+  silencio: string
+  /** Usar la capa de visión (VISION_PROVIDER) cuando cambia lo que haces. */
+  ojos: boolean
+  /** Con VISION_PROVIDER en la nube, los ojos además necesitan esto y un segundo permiso en pantalla. */
+  ojosNube: boolean
+  /** Decir los comentarios en voz alta (nunca en modo película). */
+  voz: boolean
+}
 
 export interface Config {
   proveedor: 'cli' | 'api' | 'openai'
@@ -85,6 +119,8 @@ export interface Config {
   contextoMax: number
   atajoPanel: string
   atajoLeer: string
+  /** Detiene todo lo que esté haciendo el agente (el chat y las tareas de fondo). */
+  atajoPausa: string
   /** Carpeta con las imágenes que se usan de fondo del chat; vacía si no hay. */
   fondosCarpeta: string
   /** Máximo de caracteres de recuerdos que viajan en cada conversación. */
@@ -95,12 +131,18 @@ export interface Config {
   agente: {
     /** ORBE_AGENTE: encendido salvo que se apague con 0/no/off. */
     activo: boolean
-    /** Máximo de rondas de herramientas por tarea. */
+    /** Máximo de rondas de herramientas por tarea; `Infinity` (por defecto) = sin tope. */
     pasos: number
     /** Máximo de búsquedas web por petición (búsqueda nativa de la API de Claude); 0 la apaga. */
     busquedaMax: number
     /** Dejar que el agente llegue a localhost y a redes privadas (apagado por defecto). */
     permitirLocal: boolean
+    /** ORBE_DOMINIOS: si hay alguno, el agente solo abre esas webs (y sus subdominios). */
+    dominios: string[]
+    /** ORBE_PROACTIVO_MIN: cada cuántos minutos se lee PROACTIVO.md (0 = apagado). */
+    proactivoMin: number
+    /** ORBE_ECC: ofrecer la herramienta `ecc_tarea` (ECC en una sesión aparte, solo para tareas concretas). Decisión del usuario, 13-nov. */
+    ecc: boolean
   }
   /**
    * Buscador para el proveedor `openai` (herramienta `buscar_web`). Con la API de Claude manda su búsqueda nativa.
@@ -118,6 +160,10 @@ export interface Config {
   eventos: { activo: boolean; puerto: number }
   /** Quién habla: Orbe (por defecto) o una identidad propia (ORBE_IDENTIDAD=atlas), con nombre y trato opcionales. */
   identidad: ConfigIdentidad
+  /** Los «ojos» del Compañero (VISION_*). La clave nunca sale del proceso principal; la del cofre manda. */
+  vision: { proveedor: ProveedorVision; modelo: string; baseUrl: string; maxDia: number; clave: string }
+  /** Compañero (Etapa 14): comenta solo lo que haces, con un modelo local de Ollama y sin herramientas. */
+  companero: ConfigCompanero
   avisos: string[]
 }
 
@@ -167,8 +213,63 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
   const pasosLeidos = leer('ORBE_AGENTE_PASOS')
   if (pasosLeidos) {
     const n = Number(pasosLeidos)
-    if (Number.isInteger(n) && n >= 1 && n <= 25) pasosAgente = n
-    else avisos.push(`ORBE_AGENTE_PASOS="${pasosLeidos}" no es válido (un entero entre 1 y 25); uso ${pasosAgente}.`)
+    if (Number.isInteger(n) && n >= 1) pasosAgente = n
+    else if (!/^(0|no|ninguno|sin tope)$/i.test(pasosLeidos)) avisos.push(`ORBE_AGENTE_PASOS="${pasosLeidos}" no es válido (un entero desde 1, o 0 para sin tope); queda sin tope.`)
+  }
+
+  let visionProveedor: ProveedorVision = 'ninguno'
+  const visionLeido = leer('VISION_PROVIDER').toLowerCase()
+  if (visionLeido) {
+    if ((PROVEEDORES as readonly string[]).includes(visionLeido)) visionProveedor = visionLeido as ProveedorVision
+    else avisos.push(`VISION_PROVIDER="${visionLeido}" no es válido (${PROVEEDORES.join(', ')}); la visión queda apagada.`)
+  }
+  const entero = (nombre: string, def: number, min: number, max: number): number => {
+    const v = leer(nombre)
+    if (!v) return def
+    const n = Number(v)
+    if (Number.isInteger(n) && n >= min && n <= max) return n
+    avisos.push(`${nombre}="${v}" no es válido (de ${min} a ${max}); uso ${def}.`)
+    return def
+  }
+  const privacidad = leer('ORBE_COMPANERO_PRIVACIDAD').toLowerCase()
+  const silencio = leer('ORBE_COMPANERO_SILENCIO') || '22:00-07:00'
+  if (privacidad && privacidad !== 'estricta' && privacidad !== 'equilibrada') avisos.push(`ORBE_COMPANERO_PRIVACIDAD="${privacidad}" no es válido (estricta o equilibrada); uso estricta.`)
+  if (silencio !== 'no' && !/^\d{1,2}:\d{2}-\d{1,2}:\d{2}$/.test(silencio)) avisos.push(`ORBE_COMPANERO_SILENCIO="${silencio}" no es válido (como 22:00-07:00, o «no»).`)
+  // Ollama solo en este PC (nunca OLLAMA_HOST=0.0.0.0 ni otra máquina): lo que ve el Compañero no sale de aquí.
+  let urlLocal = (leer('ORBE_LOCAL_URL') || 'http://127.0.0.1:11434').replace(/\/+$/, '').replace(/\/v1$/, '')
+  if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(urlLocal)) {
+    avisos.push(`ORBE_LOCAL_URL="${urlLocal}" no es local (solo http://127.0.0.1:<puerto>); uso http://127.0.0.1:11434.`)
+    urlLocal = 'http://127.0.0.1:11434'
+  }
+  const cerebro = leer('ORBE_COMPANERO_CEREBRO').toLowerCase()
+  if (cerebro && cerebro !== 'ollama' && cerebro !== 'haiku') avisos.push(`ORBE_COMPANERO_CEREBRO="${cerebro}" no es válido (ollama o haiku); uso ollama.`)
+  const companero: ConfigCompanero = {
+    activo: leer('ORBE_COMPANERO') === '1',
+    cerebro: cerebro === 'haiku' ? 'haiku' : 'ollama',
+    url: urlLocal,
+    modelo: leer('ORBE_LOCAL_MODELO') || 'llama3.2',
+    privacidad: privacidad === 'equilibrada' ? 'equilibrada' : 'estricta',
+    intervalo: entero('ORBE_COMPANERO_INTERVALO', 20, 10, 120),
+    maxHora: entero('ORBE_COMPANERO_MAX_HORA', 4, 0, 12),
+    silencio: /^\d{1,2}:\d{2}-\d{1,2}:\d{2}$/.test(silencio) ? silencio : '',
+    ojos: leer('ORBE_COMPANERO_OJOS') === '1',
+    ojosNube: leer('ORBE_COMPANERO_OJOS_NUBE') === '1',
+    voz: leer('ORBE_COMPANERO_VOZ') === '1'
+  }
+  let visionMax = 50
+  const visionMaxLeido = leer('VISION_MAX_DIA')
+  if (visionMaxLeido) {
+    const n = Number(visionMaxLeido)
+    if (Number.isInteger(n) && n >= 1 && n <= 1000) visionMax = n
+    else avisos.push(`VISION_MAX_DIA="${visionMaxLeido}" no es válido (de 1 a 1000); uso ${visionMax}.`)
+  }
+
+  let proactivoMin = 0
+  const proactivoLeido = leer('ORBE_PROACTIVO_MIN')
+  if (proactivoLeido) {
+    const n = Number(proactivoLeido)
+    if (Number.isInteger(n) && (n === 0 || (n >= 15 && n <= 1440))) proactivoMin = n
+    else avisos.push(`ORBE_PROACTIVO_MIN="${proactivoLeido}" no es válido (0, o de 15 a 1440 minutos); queda apagado.`)
   }
 
   let busquedaMax = BUSQUEDAS_MAX_POR_DEFECTO
@@ -248,6 +349,21 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
     else permitirLocal = b
   }
 
+  const eccLeido = leer('ORBE_ECC')
+  // B6 (22-nov): ECC activo por defecto; ORBE_ECC=0 lo apaga.
+  let ecc = true
+  if (eccLeido) {
+    const b = leerBooleano(eccLeido)
+    if (b === undefined) avisos.push(`ORBE_ECC="${eccLeido}" no es válido (1 o 0); queda activo.`)
+    else ecc = b
+  }
+
+  // ORBE_DOMINIOS: «wikipedia.org, gob.es» (sin esquema ni ruta); vacío, todas las webs públicas.
+  const dominios = leer('ORBE_DOMINIOS')
+    .split(/[,;\s]+/)
+    .map((d) => d.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^\*\./, '').replace(/[/:].*$/, '').replace(/\.$/, ''))
+    .filter(Boolean)
+
   // ORBE_MEMORIA_CLAUDE: carpetas separadas por «;», o «ninguna» para no importar nada.
   let memoriaOrigenes: string[] | null = null
   const origenesLeidos = leer('ORBE_MEMORIA_CLAUDE')
@@ -272,7 +388,7 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
   }
 
   // Con `openai` el modelo hay que elegirlo: el de Claude por defecto no existiría en ese servicio.
-  const modelo = leer('ORBE_MODELO') || (proveedor === 'openai' ? '' : MODELO_POR_DEFECTO)
+  const modelo = leer('ORBE_MODELO') || (proveedor === 'openai' ? '' : proveedor === 'cli' ? MODELO_CLI_POR_DEFECTO : MODELO_POR_DEFECTO)
   if (proveedor === 'openai' && !modelo) avisos.push('ORBE_PROVEEDOR=openai necesita ORBE_MODELO (por ejemplo gpt-4o-mini).')
 
   const openaiUrl = leer('ORBE_OPENAI_URL') || URL_OPENAI_POR_DEFECTO
@@ -313,16 +429,19 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
     contextoMax,
     atajoPanel: leer('ORBE_ATAJO_PANEL') || ATAJO_PANEL_POR_DEFECTO,
     atajoLeer: leer('ORBE_ATAJO_LEER') || ATAJO_LEER_POR_DEFECTO,
+    atajoPausa: leer('ORBE_ATAJO_PAUSA') || ATAJO_PAUSA_POR_DEFECTO,
     fondosCarpeta: leer('ORBE_FONDOS'),
     memoriaMax,
     memoriaOrigenes,
-    agente: { activo: agenteActivo, pasos: pasosAgente, busquedaMax, permitirLocal },
+    agente: { activo: agenteActivo, pasos: pasosAgente, busquedaMax, permitirLocal, dominios, ecc, proactivoMin },
     busqueda: { proveedor: busquedaProveedor, clave: busquedaClave, url: busquedaUrl },
     apariencia,
     diseno,
     rive: { archivo: riveArchivo, maquina: leer('ORBE_RIVE_MAQUINA') },
     modelo3d: leer('ORBE_MODELO_3D'),
     eventos: { activo: eventosActivo, puerto: puertoEventos },
+    vision: { proveedor: visionProveedor, modelo: leer('VISION_MODEL') || MODELO_VISION[visionProveedor], baseUrl: leer('VISION_BASE_URL'), maxDia: visionMax, clave: leer('VISION_API_KEY') },
+    companero,
     identidad: { id: identidadId, nombre: leer('ORBE_IDENTIDAD_NOMBRE'), trato: leer('ORBE_TRATO') },
     avisos
   }
@@ -330,6 +449,8 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
 
 /** «claude-sonnet-5-5» → «Sonnet 5.5». Si no reconoce el formato, devuelve el id tal cual. */
 export function nombreLegibleModelo(modelo: string): string {
+  // Los alias del CLI (`sonnet`, `haiku`, `opus`): la familia, sin versión (la decide el CLI).
+  if (/^(sonnet|haiku|opus|fable)$/.test(modelo)) return modelo[0].toUpperCase() + modelo.slice(1)
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(modelo)
   if (!m) return modelo
   const familia = m[1][0].toUpperCase() + m[1].slice(1)

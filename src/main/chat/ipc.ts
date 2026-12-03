@@ -1,6 +1,8 @@
 import { BrowserWindow, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import {
   CANALES,
+  type ConversacionArchivada,
+  type MensajeGuardado,
   type EventoChat,
   type EventoPantalla,
   type InfoChat,
@@ -11,7 +13,8 @@ import type { CapturaMemoria } from '../memoria/servicio'
 import type { Consumido } from '../pantalla/pendiente'
 import { esEnlaceSeguro } from './enlaces'
 import type { ProveedorChat } from './proveedor'
-import { ServicioChat, type ContadorUso } from './servicio'
+import { CANAL_MODO_TURNO, type AvisoModo } from '../../shared/modos'
+import { ServicioChat, type ContadorUso, type OpcionesCerebro } from './servicio'
 
 /** Acceso al contexto de pantalla que el usuario ha pedido leer y que espera al próximo mensaje. */
 export interface ReservaContexto {
@@ -27,6 +30,8 @@ export interface MemoriaChat {
   confirmarHistorialUsado(): void
   turnoCompletado(usuario: string, asistente: string): void
   nuevaConversacion(): void
+  historial?(): ConversacionArchivada[]
+  abrirHistorial?(id: string): MensajeGuardado[] | null
 }
 
 interface TurnoRegistrado {
@@ -45,9 +50,18 @@ export function registrarChat(
   proveedor: ProveedorChat,
   info: InfoChat,
   reserva?: ReservaContexto,
-  memoria?: MemoriaChat,
-  contador?: ContadorUso
+  memoriaChat?: MemoriaChat,
+  contador?: ContadorUso,
+  /** «🔒 Privado»: esa conversación no pasa por la memoria (ni se guarda ni viaja luego como «conversación anterior»). */
+  privado: () => boolean = () => false,
+  /** El router de modos (B4); la etiqueta del modo se manda a esta ventana y el modo privado no pasa por él. */
+  cerebro?: Omit<OpcionesCerebro, 'alModo' | 'privado'>
 ): ServicioChat {
+  const memoria = {
+    get actual(): MemoriaChat | undefined {
+      return privado() ? undefined : memoriaChat
+    }
+  }
   const propia = (e: IpcMainEvent | IpcMainInvokeEvent): boolean => e.sender === ventana.webContents
   /** Turno en curso que lleva contexto de pantalla: si falla, ese contexto vuelve a la reserva. */
   let turnoConContexto: { id: string; consumido: Consumido } | null = null
@@ -74,15 +88,21 @@ export function registrarChat(
       } else if (evento.tipo === 'accion') {
         turnoRegistrado.separar = true
       } else if (evento.tipo === 'fin') {
-        memoria?.turnoCompletado(turnoRegistrado.usuario, turnoRegistrado.respuesta)
-        if (turnoRegistrado.conHistorial) memoria?.confirmarHistorialUsado()
+        memoria.actual?.turnoCompletado(turnoRegistrado.usuario, turnoRegistrado.respuesta)
+        if (turnoRegistrado.conHistorial) memoria.actual?.confirmarHistorialUsado()
         turnoRegistrado = null
       } else if (evento.tipo === 'error') {
         turnoRegistrado = null
       }
     }
     if (!ventana.isDestroyed()) ventana.webContents.send(CANALES.chatEvento, evento)
-  }, contador)
+  }, contador, cerebro && {
+    ...cerebro,
+    privado,
+    alModo: (aviso: AvisoModo) => {
+      if (!ventana.isDestroyed()) ventana.webContents.send(CANAL_MODO_TURNO, aviso)
+    }
+  })
 
   ipcMain.handle(CANALES.chatInfo, (e) => (propia(e) ? info : null))
 
@@ -100,8 +120,8 @@ export function registrarChat(
     const consumido = quiereContexto ? (reserva?.consumir() ?? null) : null
 
     // «Recuerda que…»: lo guarda la aplicación (no el modelo) y se lo cuenta al modelo con una nota.
-    const captura = memoria?.capturar(texto) ?? null
-    const historialPrevio = memoria?.tomarHistorialPrevio() ?? undefined
+    const captura = memoria.actual?.capturar(texto) ?? null
+    const historialPrevio = memoria.actual?.tomarHistorialPrevio() ?? undefined
 
     const resultado = servicio.iniciar(peticion, consumido?.contexto, { historialPrevio, notaApp: captura?.nota })
     if (!resultado.ok) {
@@ -121,14 +141,24 @@ export function registrarChat(
   })
   ipcMain.on(CANALES.chatConfirmar, (e, id: unknown, confirmacionId: unknown, permitir: unknown) => {
     if (!propia(e)) return
-    if (typeof id !== 'string' || typeof confirmacionId !== 'string' || typeof permitir !== 'boolean') return
+    if (typeof id !== 'string' || typeof confirmacionId !== 'string' || (typeof permitir !== 'boolean' && permitir !== 'tarea')) return
     servicio.responderConfirmacion(id, confirmacionId, permitir)
   })
   ipcMain.handle(CANALES.chatNueva, (e) => {
     if (!propia(e)) return
     servicio.nueva()
-    memoria?.nuevaConversacion()
+    memoria.actual?.nuevaConversacion()
     turnoRegistrado = null
+  })
+  ipcMain.handle(CANALES.historialListar, (e) => (propia(e) ? (memoria.actual?.historial?.() ?? []) : []))
+  ipcMain.handle(CANALES.historialAbrir, (e, id: unknown) => {
+    if (!propia(e) || typeof id !== 'string' || !memoria.actual) return null
+    const mensajes = memoria.actual.abrirHistorial?.(id) ?? null
+    if (mensajes) {
+      servicio.nueva()
+      turnoRegistrado = null
+    }
+    return mensajes
   })
   ipcMain.on(CANALES.chatPrecalentar, (e) => {
     if (propia(e)) servicio.precalentar()

@@ -1,9 +1,12 @@
+import { modoAutoActivo } from '../modo-auto'
 import { join } from 'node:path'
 import { perfilDe, presentacionIdentidad } from '../../shared/identidad'
+import { textosSistema } from '../../shared/sistema'
 import type { InfoChat } from '../../shared/tipos'
 import type { RegistroHerramientas } from '../agente/registro'
 import { leerReglas } from '../agente/reglas'
 import { agenteActivo, type OpcionesAgente } from '../agente/sesion'
+import { AlmacenAgentes } from '../agentes/perfiles'
 import { nombreLegibleModelo, type Config } from '../entorno'
 import type { ProveedorChat } from './proveedor'
 import { ProveedorApi } from './proveedor-api'
@@ -20,6 +23,7 @@ export function opcionesAgente(config: Config, registro: RegistroHerramientas | 
     registro,
     maxPasos: config.agente.pasos,
     permitirLocal: config.agente.permitirLocal,
+    dominios: config.agente.dominios,
     // La búsqueda de Claude solo existe con su API; ORBE_BUSQUEDA_MAX=0 la apaga.
     ...(config.proveedor === 'api' && config.agente.busquedaMax > 0 ? { busquedaNativa: { maxUsos: config.agente.busquedaMax } } : {}),
     // El CLI trae su propia búsqueda: ORBE_BUSQUEDA_MAX=0 la apaga, pero no hay forma de limitar cuántas hace.
@@ -43,8 +47,14 @@ export function crearProveedor(
   if (agente) {
     const rutaReglas = join(datosApp, 'reglas.json')
     agente.reglas = () => leerReglas(rutaReglas)
+    agente.auto = modoAutoActivo
+    if (config.proveedor === 'cli') {
+      const almacen = new AlmacenAgentes(join(datosApp, 'agentes'))
+      const disponibles = new Set(agente.registro.nombres)
+      agente.agentes = () => almacen.definiciones(disponibles, agente.busquedaCli === true)
+    }
   }
-  const identidad = presentacionIdentidad(perfilDe(config.identidad))
+  const identidad = presentacionIdentidad(perfilDe(config.identidad), textosSistema(process.platform).nombre)
   if (config.proveedor === 'api') {
     return new ProveedorApi({ apiKey: config.apiKey, modelo: config.modelo, esfuerzo: config.esfuerzo, memoria, identidad, agente })
   }

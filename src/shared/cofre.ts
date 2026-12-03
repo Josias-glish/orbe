@@ -1,3 +1,5 @@
+import type { EstadoSecretoVisible, GuiaConector, IdConector, VisibilidadConector } from './conectores'
+
 /**
  * Los secretos que Orbe sabe guardar en el cofre cifrado. Es una lista cerrada: la interfaz solo puede escribir en
  * estas claves (nunca en una clave inventada) y no hay ningún canal para leer un valor de vuelta.
@@ -14,7 +16,7 @@ export interface DefinicionSecreto {
   manual: boolean
   forma: FormaSecreto
   /** Grupo en la pantalla de Conectores. */
-  servicio: 'Instagram' | 'Meta' | 'Supabase' | 'Gmail'
+  servicio: 'Instagram' | 'Meta' | 'Supabase' | 'Gmail' | 'Composio' | 'Visión'
 }
 
 export const SECRETOS: readonly DefinicionSecreto[] = [
@@ -57,6 +59,22 @@ export const SECRETOS: readonly DefinicionSecreto[] = [
     manual: false,
     forma: 'texto',
     servicio: 'Gmail'
+  },
+  {
+    clave: 'composio.clave',
+    nombre: 'Clave de Composio',
+    ayuda: 'dashboard.composio.dev → AI Clients → copia la clave «consumer» (la que va en x-consumer-api-key). Cada app se conecta después desde el chat, en tu navegador.',
+    manual: true,
+    forma: 'texto',
+    servicio: 'Composio'
+  },
+  {
+    clave: 'vision.clave',
+    nombre: 'Clave de visión',
+    ayuda: 'Solo si VISION_PROVIDER es anthropic, openai, gemini u openrouter. Con claude-cli u ollama no hace falta.',
+    manual: true,
+    forma: 'texto',
+    servicio: 'Visión'
   }
 ]
 
@@ -72,3 +90,36 @@ export interface EstadoCofre {
 }
 
 export type ResultadoCofre = { ok: true; estado: EstadoCofre } | { ok: false; error: string; estado: EstadoCofre }
+
+// --- Ajustes → Conectores (borrador v2, D15–D17) ---------------------------------------------------------------
+
+/** Un secreto tal como lo ve la interfaz: su ficha y, como mucho, `••••1234` calculado en el proceso principal. */
+export interface SecretoVista extends EstadoSecretoVisible {
+  nombre: string
+  ayuda: string
+  manual: boolean
+}
+
+/** Una fila de Ajustes → Conectores (`[data-conector="<id>"]`). Sin valores. */
+export interface ConectorVista {
+  id: IdConector
+  nombre: string
+  descripcion: string
+  visibilidad: VisibilidadConector
+  guia: GuiaConector
+  configurado: boolean
+  secretos: SecretoVista[]
+}
+
+export interface VistaConectores {
+  disponible: boolean
+  error?: string
+  /** El interruptor «Modo desarrollador» (`ajustes.json` `desarrollador`). */
+  desarrollador: boolean
+  /** Solo los visibles: sin modo desarrollador, Instagram/Meta y Supabase ni siquiera llegan a la interfaz. */
+  conectores: ConectorVista[]
+  /** La clave de visión ya no es un conector: se enseña en el apartado de Visión. */
+  vision: SecretoVista
+}
+
+export type ResultadoGuia = { ok: true; url: string; pasos: string[]; abierta: boolean } | { ok: false; error: string }

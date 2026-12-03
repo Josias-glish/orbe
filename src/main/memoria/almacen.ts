@@ -11,6 +11,8 @@ export interface Recuerdo {
   descripcion: string
   cuerpo: string
   origen: 'claude' | 'usuario'
+  /** De dónde sale, en palabras: «Chat del 12 nov: «…»», «A mano», «Memoria de Claude Code». */
+  fuente?: string
   usar: boolean
   completo: boolean
   /** ISO 8601. */
@@ -37,7 +39,26 @@ export interface ConfigMemoria {
   importados: Record<string, RegistroImportado>
   /** Nombres de Claude que el usuario borró aquí: no se vuelven a importar. */
   ignorados: string[]
+  /** Propuestas de limpieza que el usuario descartó: no se vuelven a proponer. */
+  descartadas?: string[]
+  /** Lo último que se apartó a `_archivo/` (lo más reciente al final): se puede recuperar. */
+  borrados?: Borrado[]
 }
+
+/** Un recuerdo apartado a `_archivo/`: dónde quedó y lo necesario para devolverlo tal como estaba. */
+export interface Borrado {
+  id: string
+  /** Nombre del archivo dentro de `_archivo/`. */
+  archivo: string
+  titulo: string
+  /** ISO 8601. */
+  fecha: string
+  /** Si venía de la memoria de Claude: su registro de importación, para que al recuperarlo no se importe dos veces. */
+  importado?: { clave: string; registro: RegistroImportado }
+}
+
+/** Cuántos borrados se recuerdan para poder deshacerlos. */
+export const MAX_BORRADOS = 20
 
 const CONFIG_POR_DEFECTO = (): ConfigMemoria => ({
   version: 1,
@@ -106,6 +127,7 @@ export class AlmacenMemoria {
         descripcion: nota.descripcion,
         cuerpo: nota.cuerpo,
         origen: nota.meta['origen'] === 'claude' ? 'claude' : 'usuario',
+        ...(nota.meta['fuente'] ? { fuente: nota.meta['fuente'] } : {}),
         usar: nota.meta['usar'] !== 'false',
         completo: nota.meta['completo'] === 'true',
         modificado: nota.meta['modified'] ?? statSync(ruta).mtime.toISOString()
@@ -124,7 +146,7 @@ export class AlmacenMemoria {
       descripcion: r.descripcion,
       tipo: tipoParaArchivo(r.tipo),
       cuerpo: r.cuerpo,
-      meta: { origen: r.origen, usar: String(r.usar), completo: String(r.completo), modified: r.modificado }
+      meta: { origen: r.origen, ...(r.fuente ? { fuente: r.fuente.replace(/[\r\n]+/g, ' ') } : {}), usar: String(r.usar), completo: String(r.completo), modified: r.modificado }
     })
     const temporal = `${ruta}.tmp`
     writeFileSync(temporal, texto, 'utf8')
@@ -135,6 +157,32 @@ export class AlmacenMemoria {
     const ruta = this.rutaDe(id)
     if (!existsSync(ruta)) return false
     rmSync(ruta, { force: true })
+    return true
+  }
+
+  /**
+   * Lo aparta a `_archivo/` (no se borra: se puede recuperar moviéndolo de vuelta). Devuelve el nombre del archivo
+   * dentro de `_archivo/`, o null si no existía.
+   */
+  archivar(id: string): string | null {
+    const ruta = this.rutaDe(id)
+    if (!existsSync(ruta)) return null
+    const destino = join(this.carpeta, '_archivo')
+    mkdirSync(destino, { recursive: true })
+    let nombre = `${id}-${Date.now()}.md`
+    for (let n = 2; existsSync(join(destino, nombre)); n++) nombre = `${id}-${Date.now()}-${n}.md`
+    renameSync(ruta, join(destino, nombre))
+    return nombre
+  }
+
+  /** Devuelve un archivo de `_archivo/` a la memoria con el id dado (que debe estar libre). */
+  restaurar(archivo: string, id: string): boolean {
+    // Solo nombres planos que salieron de `archivar`: nada de rutas.
+    if (!/^[a-z0-9][a-z0-9_-]*\.md$/i.test(archivo)) return false
+    const origen = join(this.carpeta, '_archivo', archivo)
+    const ruta = this.rutaDe(id)
+    if (!existsSync(origen) || existsSync(ruta)) return false
+    renameSync(origen, ruta)
     return true
   }
 
@@ -163,7 +211,13 @@ export class AlmacenMemoria {
         importacionInicialHecha: leida.importacionInicialHecha === true,
         bienvenida: typeof leida.bienvenida === 'string' ? leida.bienvenida : null,
         importados: leida.importados && typeof leida.importados === 'object' ? leida.importados : {},
-        ignorados: Array.isArray(leida.ignorados) ? leida.ignorados.filter((x) => typeof x === 'string') : []
+        ignorados: Array.isArray(leida.ignorados) ? leida.ignorados.filter((x) => typeof x === 'string') : [],
+        descartadas: Array.isArray(leida.descartadas) ? leida.descartadas.filter((x) => typeof x === 'string') : [],
+        borrados: Array.isArray(leida.borrados)
+          ? leida.borrados.filter(
+              (b): b is Borrado => !!b && typeof b === 'object' && typeof b.id === 'string' && typeof b.archivo === 'string' && typeof b.titulo === 'string'
+            )
+          : []
       }
     } catch {
       return CONFIG_POR_DEFECTO()

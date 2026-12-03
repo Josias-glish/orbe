@@ -13,7 +13,8 @@ export class FiguraEsquina implements Avatar {
   private visible = true
 
   poner(figura: Avatar): void {
-    this.actual?.detener()
+    if (this.actual?.destruir) this.actual.destruir()
+    else this.actual?.detener()
     this.actual = figura
     figura.establecerEstado(this.estado)
     figura.fijarVisible(this.visible)

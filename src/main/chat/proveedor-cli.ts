@@ -1,6 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 import type { MotivoFin } from '../../shared/tipos'
 import type { EjecutorHerramientas } from '../agente/ejecutor'
 import { ServidorMcp, type ManejadorMcp, type RespuestaHerramienta } from '../agente/servidor-mcp'
@@ -10,6 +10,7 @@ import { describirResultadoBusquedaCli } from './busqueda-nativa'
 import { construirBloques, type TurnoEntrada } from './contenido'
 import { ErrorChat, crearError, errorDesdeCli, type InfoErrorCli } from './errores'
 import { LectorLineas, interpretarLinea, type EventoCli } from './parseador-stream'
+import { indiceAgentes } from '../agentes/perfiles'
 import { PROMPT_SISTEMA, construirPromptSistema } from './prompt-sistema'
 import type { Esfuerzo, ManejadoresTurno, ProveedorChat, ResultadoTurno } from './proveedor'
 
@@ -46,6 +47,8 @@ const VARIABLES_QUE_CAMBIAN_DE_CUENTA = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TO
 const SERVIDOR_MCP = 'orbe'
 /** Variable de entorno con el secreto del servidor MCP: así no viaja en la línea de comandos. */
 const VARIABLE_TOKEN = 'ORBE_MCP_TOKEN'
+/** El tiempo máximo por defecto que documenta el CLI para una herramienta MCP (~28 h): en la práctica, sin tope. */
+export const MCP_SIN_TOPE_MS = 100_000_000
 const LIMITE_PASOS =
   'No se ejecutó: la tarea alcanzó su límite de pasos. Resume al usuario lo que lograste y lo que falta.'
 
@@ -55,8 +58,10 @@ export interface ArgumentosAgente {
   configMcp: string
   /** Las herramientas que el CLI puede usar sin preguntar (nada más está permitido). */
   permitidas: string[]
-  /** Dejar activa la búsqueda web que trae el propio CLI. */
+  /** Dejar activas la búsqueda web y la lectura de páginas (WebFetch) que trae el propio CLI. */
   busquedaCli: boolean
+  /** El JSON de `--agents` (agentes con nombre del usuario), si hay alguno. */
+  agentes?: string
 }
 
 /**
@@ -73,12 +78,15 @@ export function argumentosCli(modelo: string, esfuerzo: Esfuerzo, prompt: string
     '--verbose',
     '--model', modelo,
     '--effort', esfuerzo,
-    '--tools', agente?.busquedaCli ? 'WebSearch' : '',
+    '--tools', [...(agente?.agentes ? ['Agent'] : []), ...(agente?.busquedaCli ? ['WebSearch', 'WebFetch'] : [])].join(','),
     '--system-prompt', prompt,
     '--setting-sources', '',
     '--strict-mcp-config',
     ...(agente
-      ? ['--mcp-config', agente.configMcp, '--allowedTools', agente.permitidas.join(','), '--permission-mode', 'dontAsk']
+      ? [
+          '--mcp-config', agente.configMcp, '--allowedTools', agente.permitidas.join(','), '--permission-mode', 'dontAsk',
+          ...(agente.agentes ? ['--agents', agente.agentes] : [])
+        ]
       : []),
     '--no-session-persistence',
     '--disable-slash-commands'
@@ -86,42 +94,54 @@ export function argumentosCli(modelo: string, esfuerzo: Esfuerzo, prompt: string
 }
 
 /**
- * Busca claude.exe. Con npm, `where claude` devuelve un .cmd; el ejecutable real está en
- * node_modules/@anthropic-ai/claude-code/bin junto a él. Se lanza el .exe directamente para no
- * depender de un shell.
+ * Busca el CLI de Claude. En Windows, con npm, `where claude` devuelve un .cmd; el ejecutable real está en
+ * node_modules/@anthropic-ai/claude-code/bin junto a él, y se lanza el .exe directamente para no depender de un shell.
+ * En macOS, `which` ya da algo ejecutable: el binario del instalador nativo o el enlace de npm (con su `#!/usr/bin/env node`).
  */
 export function buscarRutaCli(
   salidaWhere: string[],
   existe: (ruta: string) => boolean = existsSync,
-  entorno: NodeJS.ProcessEnv = process.env
+  entorno: NodeJS.ProcessEnv = process.env,
+  plataforma: NodeJS.Platform = process.platform
 ): string | null {
+  if (plataforma !== 'win32') {
+    const inicio = entorno['HOME']
+    const candidatas = [
+      ...salidaWhere,
+      ...(inicio ? [posix.join(inicio, '.local', 'bin', 'claude'), posix.join(inicio, '.claude', 'local', 'claude')] : []),
+      '/opt/homebrew/bin/claude',
+      '/usr/local/bin/claude'
+    ]
+    return candidatas.find((c) => existe(c)) ?? null
+  }
   for (const candidata of salidaWhere) {
     if (/\.exe$/i.test(candidata) && existe(candidata)) return candidata
-    const junto = join(dirname(candidata), 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')
+    const junto = win32.join(win32.dirname(candidata), 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')
     if (existe(junto)) return junto
   }
   const inicio = entorno['USERPROFILE']
   if (inicio) {
-    const nativa = join(inicio, '.local', 'bin', 'claude.exe')
+    const nativa = win32.join(inicio, '.local', 'bin', 'claude.exe')
     if (existe(nativa)) return nativa
   }
   return null
 }
 
-function resolverRutaCli(rutaConfigurada?: string): string | null {
+export function resolverRutaCli(rutaConfigurada?: string): string | null {
+  const windows = process.platform === 'win32'
   if (rutaConfigurada) {
-    if (/\.exe$/i.test(rutaConfigurada)) return existsSync(rutaConfigurada) ? rutaConfigurada : null
+    if (!windows || /\.exe$/i.test(rutaConfigurada)) return existsSync(rutaConfigurada) ? rutaConfigurada : null
     // Si apuntan al shim (.cmd/.ps1), buscamos el .exe que hay a su lado.
     return buscarRutaCli([rutaConfigurada])
   }
   let salida: string[] = []
   try {
-    salida = execFileSync('where', ['claude'], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
+    salida = execFileSync(windows ? 'where' : 'which', windows ? ['claude'] : ['-a', 'claude'], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean)
   } catch {
-    // `where` falla si no hay ninguna coincidencia.
+    // `where` y `which` fallan si no hay ninguna coincidencia.
   }
   return buscarRutaCli(salida)
 }
@@ -148,7 +168,7 @@ interface TurnoActivo {
   /** Llamadas a herramientas que Orbe está ejecutando ahora: mientras haya alguna, el silencio del CLI es normal. */
   herramientasEnCurso: number
   /** Las búsquedas web del propio CLI que se están contando en el chat (por identificador de la herramienta). */
-  busquedas: Map<string, { titulo: string; parametros: string }>
+  busquedas: Map<string, { titulo: string; parametros: string; leer: boolean; delegar?: boolean }>
 }
 
 /**
@@ -353,18 +373,33 @@ export class ProveedorCli implements ProveedorChat {
     turno.herramientasEnCurso++
     try {
       const r = await turno.ejecutor.ejecutar({ id: `mcp-${++this.contadorLlamadas}`, nombre, entrada: argumentos ?? {} })
-      return { texto: r.contenido, esError: r.esError }
+      return { texto: r.contenido, esError: r.esError, imagen: r.imagen }
     } finally {
       turno.herramientasEnCurso--
       if (this.turno === turno) this.armarSilencio(turno)
     }
   }
 
-  /** La búsqueda web que trae el CLI la ejecuta él: aquí solo se cuenta en el chat («Buscando: …»). */
+  /** La búsqueda web y la lectura de páginas del CLI las ejecuta él: aquí solo se cuentan en el chat («Buscando: …»). */
   private alPedirHerramienta(turno: TurnoActivo, e: Extract<EventoCli, { k: 'herramienta_pedida' }>): void {
+    if (e.nombre === 'Agent' || e.nombre === 'Task') {
+      const quien = typeof e.entrada['subagent_type'] === 'string' ? e.entrada['subagent_type'] : 'un agente'
+      const que = typeof e.entrada['description'] === 'string' ? e.entrada['description'] : ''
+      const previa = { titulo: `Encargo a ${quien}${que ? `: ${recortar(que, 100)}` : ''}`, parametros: recortar(String(e.entrada['prompt'] ?? ''), 300), leer: false, delegar: true }
+      turno.busquedas.set(e.id, previa)
+      turno.manejadores.alAccion?.({ accionId: `busqueda-${e.id}`, herramienta: 'delegar', estado: 'en_curso', titulo: previa.titulo, parametros: previa.parametros })
+      return
+    }
+    if (e.nombre === 'WebFetch') {
+      const url = typeof e.entrada['url'] === 'string' ? e.entrada['url'].trim() : ''
+      const previa = { titulo: `Leyendo: ${recortar(url || '…', 120)}`, parametros: recortar(JSON.stringify({ url }), 300), leer: true }
+      turno.busquedas.set(e.id, previa)
+      turno.manejadores.alAccion?.({ accionId: `busqueda-${e.id}`, herramienta: 'leer_web', estado: 'en_curso', titulo: previa.titulo, parametros: previa.parametros })
+      return
+    }
     if (e.nombre !== 'WebSearch') return
     const consulta = typeof e.entrada['query'] === 'string' ? e.entrada['query'].trim() : ''
-    const previa = { titulo: `Buscando: ${recortar(consulta || '…', 120)}`, parametros: recortar(JSON.stringify({ consulta }), 300) }
+    const previa = { titulo: `Buscando: ${recortar(consulta || '…', 120)}`, parametros: recortar(JSON.stringify({ consulta }), 300), leer: false }
     turno.busquedas.set(e.id, previa)
     turno.manejadores.alAccion?.({ accionId: `busqueda-${e.id}`, herramienta: 'buscar_web', estado: 'en_curso', ...previa })
   }
@@ -373,12 +408,30 @@ export class ProveedorCli implements ProveedorChat {
     const previa = turno.busquedas.get(e.id)
     if (!previa) return
     turno.busquedas.delete(e.id)
+    if (previa.delegar) {
+      // El CLI envuelve la respuesta del subagente con marcas internas: se quitan para el resumen.
+      const limpio = e.texto.replace(/<([a-z-]+)>[\s\S]*?<\/\1>/g, '').replace(/\[Subagent hand-back\][^\n]*/g, '').trim()
+      turno.manejadores.alAccion?.({
+        accionId: `busqueda-${e.id}`,
+        herramienta: 'delegar',
+        titulo: previa.titulo,
+        parametros: previa.parametros,
+        estado: e.error ? 'error' : 'ok',
+        resultado: recortar(limpio || (e.error ? 'El agente no pudo terminar.' : 'Hecho.'), 300)
+      })
+      return
+    }
     turno.manejadores.alAccion?.({
       accionId: `busqueda-${e.id}`,
-      herramienta: 'buscar_web',
-      ...previa,
+      herramienta: previa.leer ? 'leer_web' : 'buscar_web',
+      titulo: previa.titulo,
+      parametros: previa.parametros,
       estado: e.error ? 'error' : 'ok',
-      resultado: e.error ? recortar(e.texto || 'La búsqueda falló.', 300) : describirResultadoBusquedaCli(e.texto)
+      resultado: e.error
+        ? recortar(e.texto || (previa.leer ? 'No pude leer la página.' : 'La búsqueda falló.'), 300)
+        : previa.leer
+          ? recortar(e.texto, 300)
+          : describirResultadoBusquedaCli(e.texto)
     })
   }
 
@@ -393,11 +446,23 @@ export class ProveedorCli implements ProveedorChat {
     // El CLI usa la sesión de Claude; si hubiera una API key suelta en el entorno, cobraría por ahí.
     const env = { ...process.env }
     for (const variable of VARIABLES_QUE_CAMBIAN_DE_CUENTA) delete env[variable]
+    // Ni plugins del usuario (si Orbe se lanzó desde una sesión de Claude Code, heredaría sus carpetas de plugins).
+    delete env['CLAUDE_CODE_PLUGIN_DIRS']
+    // Sin topes de duración (B5, decisión del usuario del 22-nov): solo corta Detener. Según la documentación del CLI
+    // (code.claude.com/docs/en/env-vars, 22-nov-2026), MCP_TOOL_TIMEOUT vale por defecto 100 000 000 ms (~28 h) y, en un
+    // servidor HTTP como el de Orbe, hay que ponerlo explícito por encima de 60 000 o cada petición se corta al minuto.
+    // Su máximo no está documentado (no verificado): se usa ese valor documentado. El vigilante de inactividad (5 min
+    // por defecto en servidores de red) se apaga con 0, también documentado.
+    env['MCP_TOOL_TIMEOUT'] = String(MCP_SIN_TOPE_MS)
+    env['CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT'] = '0'
+    // Y que quepa un resultado largo (ecc_tarea devuelve hasta 60 000 caracteres).
+    env['MAX_MCP_OUTPUT_TOKENS'] = '40000'
 
     // Con herramientas, el CLI se conecta al servidor MCP local; el secreto va por entorno y no por la línea de comandos.
     const agente = this.agente
     const url = this.mcp?.url
     let paraAgente: ArgumentosAgente | undefined
+    let indice: string | undefined
     if (agente && this.mcp && url) {
       env[VARIABLE_TOKEN] = this.mcp.token
       paraAgente = {
@@ -406,9 +471,19 @@ export class ProveedorCli implements ProveedorChat {
         }),
         permitidas: [
           ...agente.registro.nombres.map((n) => `mcp__${SERVIDOR_MCP}__${n}`),
-          ...(agente.busquedaCli ? ['WebSearch'] : [])
+          // Leer páginas: con ORBE_DOMINIOS, solo esas webs (regla de permisos del CLI «WebFetch(domain:…)»).
+          ...(agente.busquedaCli ? ['WebSearch', ...(agente.dominios?.length ? agente.dominios.map((d) => `WebFetch(domain:${d})`) : ['WebFetch'])] : [])
         ],
         busquedaCli: agente.busquedaCli === true
+      }
+      // Agentes con nombre (Etapa 10): subagentes nativos del CLI, cada uno solo con sus herramientas mcp__orbe__*.
+      const defs = agente.agentes?.() ?? {}
+      if (Object.keys(defs).length > 0) {
+        paraAgente.agentes = JSON.stringify(defs)
+        paraAgente.permitidas.push('Agent')
+        indice = indiceAgentes(defs)
+        // En segundo plano el CLI daría dos resultados por turno; así el subagente trabaja dentro del turno.
+        env['CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'] = '1'
       }
     }
 
@@ -422,7 +497,7 @@ export class ProveedorCli implements ProveedorChat {
       // Con la búsqueda del CLI las fuentes no salen en la interfaz: las cita el propio modelo.
       fuentesEnApp: agente?.busquedaCli !== true
     })
-    const hijo = lanzador(argumentosCli(this.opciones.modelo, this.esfuerzo, prompt, paraAgente), {
+    const hijo = lanzador(argumentosCli(this.opciones.modelo, this.esfuerzo, indice ? `${prompt}\n\n${indice}` : prompt, paraAgente), {
       cwd: this.opciones.directorioTrabajo,
       env
     })
@@ -488,6 +563,22 @@ export class ProveedorCli implements ProveedorChat {
       case 'herramienta_resultado':
         this.alResultadoHerramienta(turno, evento)
         break
+      case 'progreso_agente': {
+        // Sin tool_use_id, el último encargo en curso.
+        const id = turno.busquedas.get(evento.id)?.delegar ? evento.id : [...turno.busquedas].reverse().find(([, p]) => p.delegar)?.[0]
+        const previa = id ? turno.busquedas.get(id) : undefined
+        if (id && previa) {
+          turno.manejadores.alAccion?.({
+            accionId: `busqueda-${id}`,
+            herramienta: 'delegar',
+            estado: 'en_curso',
+            titulo: previa.titulo,
+            parametros: previa.parametros,
+            resultado: `Usando ${evento.herramienta.replace(/^mcp__orbe__/, '')}…`
+          })
+        }
+        break
+      }
       case 'error_mensaje':
         turno.errorCli = { codigo: evento.codigo, texto: evento.texto }
         break

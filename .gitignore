@@ -2,7 +2,24 @@ node_modules/
 out/
 dist/
 .env
+.env.*
+!.env.example
+data/
 *.log
 humo/
 
 galeria/
+helper/mac/orbe-helper
+helper/mac/orbe-helper-*
+
+# v2:conectores — secretos: nunca al repositorio (D15)
+cofre.bin
+cofre.bin.tmp
+*.pem
+*.key
+*.p12
+*.pfx
+google-cliente.json
+client_secret*.json
+credentials.json
+token*.json

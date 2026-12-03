@@ -58,12 +58,14 @@ describe('leerArchivosEnv', () => {
 })
 
 describe('resolverConfig', () => {
-  it('por defecto usa el CLI con Sonnet 5.5 y esfuerzo medio', () => {
+  it('por defecto usa el CLI con el alias «sonnet» y esfuerzo alto; la API, el id completo', () => {
     const c = resolverConfig({}, {})
     expect(c.proveedor).toBe('cli')
-    expect(c.modelo).toBe(MODELO_POR_DEFECTO)
-    expect(c.modelo).toBe('claude-sonnet-5-5')
+    expect(c.modelo).toBe('sonnet')
     expect(c.esfuerzo).toBe(ESFUERZO_POR_DEFECTO)
+    expect(c.esfuerzo).toBe('high')
+    expect(resolverConfig({ ANTHROPIC_API_KEY: 'sk-ant-1' }, {}).modelo).toBe(MODELO_POR_DEFECTO)
+    expect(resolverConfig({ ORBE_MODELO: 'opus', ORBE_ESFUERZO: 'low' }, {})).toMatchObject({ modelo: 'opus', esfuerzo: 'low' })
     expect(c.apiKey).toBe('')
     expect(c.avisos).toEqual([])
   })
@@ -170,7 +172,7 @@ describe('resolverConfig: memoria', () => {
 
 describe('resolverConfig: modo agente', () => {
   it('por defecto el agente está activo, con 15 pasos, 5 búsquedas y sin permiso para la red local', () => {
-    expect(resolverConfig({}, {}).agente).toEqual({ activo: true, pasos: 15, busquedaMax: 5, permitirLocal: false })
+    expect(resolverConfig({}, {}).agente).toEqual({ activo: true, pasos: Number.POSITIVE_INFINITY, busquedaMax: 5, permitirLocal: false, dominios: [], ecc: true, proactivoMin: 0 })
   })
 
   it('ORBE_AGENTE=0 (o no, off, false) lo apaga y auto/1/sí lo deja activo', () => {
@@ -184,14 +186,21 @@ describe('resolverConfig: modo agente', () => {
     expect(c.avisos.some((a) => a.includes('ORBE_AGENTE'))).toBe(true)
   })
 
-  it('ORBE_AGENTE_PASOS acepta de 1 a 25 y avisa con lo demás', () => {
+  it('ORBE_AGENTE_PASOS: sin tope por defecto; acepta un entero desde 1 y avisa con lo demás', () => {
+    expect(resolverConfig({}, {}).agente.pasos).toBe(Number.POSITIVE_INFINITY)
     expect(resolverConfig({ ORBE_AGENTE_PASOS: '8' }, {}).agente.pasos).toBe(8)
-    expect(resolverConfig({ ORBE_AGENTE_PASOS: '25' }, {}).agente.pasos).toBe(25)
-    for (const v of ['0', '26', '3.5', 'muchos']) {
+    expect(resolverConfig({ ORBE_AGENTE_PASOS: '200' }, {}).agente.pasos).toBe(200)
+    expect(resolverConfig({ ORBE_AGENTE_PASOS: '0' }, {})).toMatchObject({ agente: { pasos: Number.POSITIVE_INFINITY }, avisos: [] })
+    for (const v of ['3.5', 'muchos', '-2']) {
       const c = resolverConfig({ ORBE_AGENTE_PASOS: v }, {})
-      expect(c.agente.pasos).toBe(15)
+      expect(c.agente.pasos).toBe(Number.POSITIVE_INFINITY)
       expect(c.avisos.some((a) => a.includes('ORBE_AGENTE_PASOS'))).toBe(true)
     }
+  })
+
+  it('ORBE_ECC está activo por defecto y 0 lo apaga', () => {
+    expect(resolverConfig({}, {}).agente.ecc).toBe(true)
+    expect(resolverConfig({ ORBE_ECC: '0' }, {}).agente.ecc).toBe(false)
   })
 
   it('ORBE_BUSQUEDA_MAX acepta de 0 (apagada) a 10 y avisa con lo demás', () => {
@@ -220,6 +229,8 @@ describe('nombreLegibleModelo', () => {
     ['claude-fable-5-1', 'Fable 5.1'],
     ['claude-sonnet-5', 'Sonnet 5'],
     ['claude-haiku-4-5-20251001', 'Haiku 4.5'],
+    ['sonnet', 'Sonnet'],
+    ['haiku', 'Haiku'],
     ['un-modelo-raro', 'un-modelo-raro']
   ])('%s → %s', (id, esperado) => {
     expect(nombreLegibleModelo(id)).toBe(esperado)

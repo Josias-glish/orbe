@@ -1,3 +1,4 @@
+import type { AvisoModo } from '../../shared/modos'
 import type { AccionVista, AvisoMemoria, ErrorOrbe, EstadoAccion, FuenteVista, MotivoFin, ParteContexto } from '../../shared/tipos'
 import { crearChipsAdjuntos, crearIcono } from './contexto-ui'
 import { renderizarMarkdown } from './markdown'
@@ -59,6 +60,21 @@ export class RespuestaEnCurso {
     this.indicador.setAttribute('aria-label', 'Claude está pensando')
     for (let i = 0; i < 3; i++) this.indicador.append(elemento('span'))
     this.el.append(this.indicador)
+  }
+
+  /**
+   * v2:interfaz — la etiqueta discreta del modo que eligió el router para esta respuesta. Va la primera, fuera de los
+   * tramos de texto (no entra en lo que se copia, se lee en voz alta o se guarda). Si llega otro aviso, se sustituye.
+   */
+  ponerModo(aviso: AvisoModo): void {
+    let etiqueta = this.el.querySelector<HTMLElement>(':scope > .etiqueta-modo')
+    if (!etiqueta) {
+      etiqueta = elemento('span', 'etiqueta-modo')
+      this.el.prepend(etiqueta)
+    }
+    etiqueta.dataset['modo'] = aviso.modo
+    etiqueta.textContent = aviso.nombre
+    etiqueta.title = `Modo: ${aviso.nombre}${aviso.skill ? ` · skill ${aviso.skill}` : ''}`
   }
 
   /** Todo el texto de la respuesta, tramo a tramo (sin las líneas de acción). */
@@ -168,6 +184,38 @@ export class RespuestaEnCurso {
   }
 
   /** La lista de fuentes bajo la respuesta: título y dominio de cada una, todo con `textContent`, y el enlace con `href`. */
+  /** Los PDF que Orbe creó y nombra en la respuesta: tarjeta con la primera página y «Ver», «Abrir», «Carpeta». */
+  private pintarPdfs(): void {
+    const rutas = [...new Set(this.textoActual.match(/[A-Za-z]:[\\/][^\s`"'<>|*?]+?\.pdf/gi) ?? [])].slice(0, 3)
+    for (const ruta of rutas) {
+      void window.orbe.pdfVista(ruta).then((v) => {
+        if (!v) return
+        const tarjeta = elemento('div', 'pdf-tarjeta')
+        const hoja = elemento('button', 'pdf-hoja')
+        hoja.type = 'button'
+        hoja.title = 'Ver el PDF'
+        if (v.miniatura) {
+          const img = elemento('img')
+          img.src = v.miniatura
+          img.alt = `Primera página de ${v.nombre}`
+          hoja.append(img)
+        } else hoja.append(elemento('span', 'pdf-sin-vista', 'PDF'))
+        hoja.addEventListener('click', () => void window.orbe.pdfAbrir(ruta, 'ver'))
+        const lado = elemento('div', 'pdf-lado')
+        const botones = elemento('div', 'pdf-botones')
+        for (const [modo, texto] of [['ver', 'Ver'], ['abrir', 'Abrir'], ['carpeta', 'Carpeta']] as const) {
+          const b = elemento('button', 'boton-memoria', texto)
+          b.type = 'button'
+          b.addEventListener('click', () => void window.orbe.pdfAbrir(ruta, modo))
+          botones.append(b)
+        }
+        lado.append(elemento('p', 'pdf-nombre', v.nombre), botones)
+        tarjeta.append(hoja, lado)
+        this.el.append(tarjeta)
+      })
+    }
+  }
+
   private pintarFuentes(): void {
     this.el.querySelector('.fuentes')?.remove()
     if (this.fuentes.size === 0) return
@@ -218,6 +266,7 @@ export class RespuestaEnCurso {
     for (const tramo of this.tramos) this.pintarTramo(tramo)
     this.cerrarAccionesAbiertas()
     this.pintarFuentes()
+    this.pintarPdfs()
     if (motivo === 'cancelado') this.el.append(elemento('p', 'nota', this.hayAcciones ? 'Tarea detenida' : 'Respuesta detenida'))
     if (motivo === 'limite_tokens') this.el.append(elemento('p', 'nota', 'La respuesta se cortó por su longitud máxima'))
     if (motivo === 'limite_pasos') this.el.append(elemento('p', 'nota', 'La tarea llegó a su límite de pasos y se detuvo aquí'))
@@ -259,10 +308,7 @@ export class RespuestaEnCurso {
 export class ListaMensajes {
   private pegado = true
 
-  constructor(
-    private readonly contenedor: HTMLElement,
-    private readonly vacio: HTMLElement
-  ) {
+  constructor(private readonly contenedor: HTMLElement) {
     contenedor.addEventListener('scroll', () => {
       this.pegado = contenedor.scrollHeight - contenedor.scrollTop - contenedor.clientHeight < MARGEN_PEGADO
     })
@@ -282,7 +328,6 @@ export class ListaMensajes {
   }
 
   private anadir(el: HTMLElement): void {
-    this.vacio.hidden = true
     this.contenedor.append(el)
     this.desplazarAlFinal()
   }
@@ -384,7 +429,6 @@ export class ListaMensajes {
 
   limpiar(): void {
     this.contenedor.querySelectorAll('.msg, .tarjeta-error, .aviso').forEach((el) => el.remove())
-    this.vacio.hidden = false
     this.pegado = true
   }
 }

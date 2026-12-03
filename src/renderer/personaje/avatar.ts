@@ -17,6 +17,8 @@ export interface Avatar {
   fijarVisible(visible: boolean): void
   iniciar(): void
   detener(): void
+  /** Libera lo que ocupa (GPU, lienzos) al cambiar de figura. Solo la 3D lo necesita. */
+  destruir?(): void
   diagnostico(): Record<string, unknown>
   /** Pone una expresión durante `duracionMs` (0 = hasta que se quite con `null`). El orbe clásico la ignora. */
   expresar(id: IdExpresion | null, duracionMs?: number): void

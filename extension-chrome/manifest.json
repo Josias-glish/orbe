@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Orbe para Chrome",
+  "version": "0.1.0",
+  "description": "Conecta Chrome con Orbe, tu asistente de escritorio: lee y actúa en las pestañas que le pidas. Solo habla con 127.0.0.1.",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArR4HM7uBq5MiddM64nASdK6HlwK2kFKoeZ6c67ar2cHjZdh/cbqbp6ZU244FTO0zX0zZOMaxeS/XTqUMi22+x7EGgVqhv+pFv907xKtYZauE+sqI71+XGPhDo2zl21DtYfOy52Hjlk+PzoScZEfUpnPI2ke+zYWBGHdEM7A6rKrcEtQ/0Zo8zQfRYTAVKQ3/lwKZkjoOiazYPOIZEqKYbaHPyvL6/s++mDIQnp8do9mXYKExncKkTo7KR/tiN4U5dMlYoC+epekR7tgpbU5UmuKLcb8mIOIjwgiVdupwvin4oXVHcqOWGB7+Nnk3oXfSrSjATP5I3lLEX1BW0tapsQIDAQAB",
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Orbe"
+  },
+  "permissions": [
+    "tabs",
+    "scripting",
+    "contextMenus",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src http://127.0.0.1:47822 ws://127.0.0.1:47822"
+  }
+}

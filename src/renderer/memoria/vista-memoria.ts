@@ -54,6 +54,9 @@ export class VistaMemoria {
   private borrador = ''
   private confirmandoVaciar = false
   private temporizadorVaciar = 0
+  /** Recuerdo cuyo «Borrar» ya se pulsó una vez: el segundo clic lo borra (decisión del 22-nov: borrar se confirma). */
+  private confirmandoBorrar: string | null = null
+  private temporizadorBorrar = 0
 
   constructor(
     private readonly raiz: HTMLElement,
@@ -81,6 +84,8 @@ export class VistaMemoria {
     this.abierto = null
     this.confirmandoVaciar = false
     window.clearTimeout(this.temporizadorVaciar)
+    this.confirmandoBorrar = null
+    window.clearTimeout(this.temporizadorBorrar)
   }
 
   // -------------------------------------------------------------------------------------------
@@ -102,6 +107,10 @@ export class VistaMemoria {
     this.aplicar(await window.orbe.memoriaActivar(activa))
   }
 
+  private async resolver(id: string, aceptar: boolean): Promise<void> {
+    this.aplicar(await window.orbe.memoriaPropuesta(id, aceptar))
+  }
+
   private async guardarNota(texto: string, forzar: boolean): Promise<void> {
     const r = await window.orbe.memoriaGuardar(texto, forzar)
     if (r.ok) this.borrador = ''
@@ -113,6 +122,19 @@ export class VistaMemoria {
   }
 
   private async borrar(id: string): Promise<void> {
+    // Primer clic: pide confirmación (4 s para pulsar otra vez); lo borrado va a `_archivo/` y se puede recuperar.
+    if (this.confirmandoBorrar !== id) {
+      this.confirmandoBorrar = id
+      window.clearTimeout(this.temporizadorBorrar)
+      this.temporizadorBorrar = window.setTimeout(() => {
+        this.confirmandoBorrar = null
+        this.pintar()
+      }, 4000)
+      this.pintar()
+      return
+    }
+    window.clearTimeout(this.temporizadorBorrar)
+    this.confirmandoBorrar = null
     if (this.aplicar(await window.orbe.memoriaBorrar(id)) && this.abierto === id) {
       this.abierto = null
       this.pintar()
@@ -228,6 +250,22 @@ export class VistaMemoria {
       cuerpo.append(aviso)
     }
 
+    // Propuestas de la consolidación: nada se toca sin aceptarlo.
+    if (e.activa && e.propuestas.length > 0) {
+      const caja = el('div', 'memoria-propuestas')
+      caja.append(el('p', 'memoria-nota', 'Orbe propone archivar (se guardan en _archivo, no se borran):'))
+      for (const p of e.propuestas) {
+        const fila = el('div', 'memoria-propuesta')
+        fila.append(
+          el('p', undefined, `«${p.titulo}» — ${p.motivo}`),
+          boton('boton-memoria', 'Archivar', () => void this.resolver(p.id, true)),
+          boton('boton-memoria', 'Mantener', () => void this.resolver(p.id, false))
+        )
+        caja.append(fila)
+      }
+      cuerpo.append(caja)
+    }
+
     // Lista de recuerdos.
     const lista = el('ul', 'memoria-lista')
     for (const r of e.recuerdos) lista.append(this.crearFila(r))
@@ -235,6 +273,13 @@ export class VistaMemoria {
 
     // Acciones generales.
     const acciones = el('div', 'memoria-acciones')
+    // Lo borrado va a `_archivo/`: el último se puede recuperar con un clic.
+    if (e.recuperable) {
+      const recuperar = boton('boton-memoria', 'Recuperar lo borrado', () => void window.orbe.memoriaRecuperar().then((r) => this.aplicar(r)))
+      recuperar.id = 'memoria-recuperar'
+      recuperar.title = `Devuelve «${e.recuperable.titulo}» a la memoria`
+      acciones.append(recuperar)
+    }
     acciones.append(
       boton('boton-memoria', 'Importar de Claude', () => void this.importar()),
       boton('boton-memoria', 'Abrir carpeta', () => window.orbe.memoriaCarpeta()),
@@ -309,14 +354,19 @@ export class VistaMemoria {
     const origen = el(
       'p',
       'recuerdo-origen',
-      r.origen === 'claude' ? 'Importado de la memoria de Claude. Si lo borras, no se vuelve a importar.' : 'Lo creaste tú.'
+      (r.origen === 'claude' ? 'Importado de la memoria de Claude. Si lo borras, no se vuelve a importar.' : 'Lo creaste tú.') +
+        (r.fuente && r.origen !== 'claude' ? ` Origen: ${r.fuente}.` : '')
     )
     const acciones = el('div', 'recuerdo-acciones')
     acciones.append(
       boton('boton-memoria primario', 'Guardar cambios', () =>
         void this.actualizar(r.id, { titulo: campoTitulo.value, cuerpo: campoCuerpo.value, completo: casilla.checked })
       ),
-      boton('boton-memoria peligro', 'Borrar', () => void this.borrar(r.id))
+      boton(
+        `boton-memoria peligro${this.confirmandoBorrar === r.id ? ' confirmar' : ''}`,
+        this.confirmandoBorrar === r.id ? '¿Borrar? Pulsa otra vez' : 'Borrar',
+        () => void this.borrar(r.id)
+      )
     )
     detalle.append(campoTitulo, campoCuerpo, completo, origen, acciones)
     return detalle
