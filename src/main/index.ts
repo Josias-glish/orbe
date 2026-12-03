@@ -119,6 +119,9 @@ import { escribirInventario, generarInventario, textoCapacidades } from './inven
 import { crearRouter, LIMITE_HAIKU_MS } from './router/router'
 // fin v2:cerebro
 
+// Cada servicio registra su propio cierre en 'will-quit' (hoy 11); el aviso de Node salta a partir de 10 y no es una fuga.
+app.setMaxListeners(30)
+
 const modoHumo = process.argv.includes('--smoke')
 // Con --real, la prueba de humo habla con Claude de verdad (gasta unos céntimos de tu plan).
 const humoReal = modoHumo && process.argv.includes('--real')
