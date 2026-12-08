@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() } }))
 
-import { Actualizador, borrarCopiasAntiguas, compararVersiones, copiasAntiguas, leerCopia, leerRelease, partirOrden } from '../src/main/actualizacion'
+import { Actualizador, borrarCopiasAntiguas, compararVersiones, copiasAntiguas, leerCopia, leerRelease, ordenRunAs, partirOrden } from '../src/main/actualizacion'
 import { plantillaBandeja } from '../src/main/bandeja'
 import type { EstadoActualizacion } from '../src/shared/tipos'
 
@@ -57,7 +57,7 @@ describe('actualizaciones', () => {
     expect(estados.at(-1)).toEqual({ fase: 'nada' })
     expect(avisar).not.toHaveBeenCalled()
     expect(existsSync(join(carpeta, 'Orbe-Setup-1.26.0.exe'))).toBe(false)
-    expect(a.instalar(vi.fn(), vi.fn() as never)).toBe(false)
+    expect(await a.instalar(vi.fn(), vi.fn())).toBe(false)
   })
 
   it('misma versión: nada; portable: solo aviso con enlace', async () => {
@@ -70,14 +70,26 @@ describe('actualizaciones', () => {
     expect(p.pedir).toHaveBeenCalledTimes(1)
   })
 
-  it('instala en silencio y vuelve a abrir (el instalador decide dónde)', async () => {
+  it('instala en silencio por UAC y vuelve a abrir (el instalador decide dónde)', async () => {
     const { a } = crear(release('1.26.0'))
     await a.comprobar()
-    const unref = vi.fn()
-    const lanzar = vi.fn(() => ({ unref }))
-    expect(a.instalar(vi.fn(), lanzar as never)).toBe(true)
+    const lanzar = vi.fn(async () => true)
+    expect(await a.instalar(vi.fn(), lanzar)).toBe(true)
     expect((lanzar.mock.calls[0] as unknown[])[1]).toEqual(['/S', '--force-run'])
-    expect(unref).toHaveBeenCalled()
+  })
+
+  it('si Windows no da permiso, Orbe no se cierra y se puede reintentar', async () => {
+    const { a, estados } = crear(release('1.26.0'))
+    await a.comprobar()
+    expect(await a.instalar(vi.fn(), async () => false)).toBe(false)
+    expect(estados.at(-1)).toMatchObject({ fase: 'lista', version: '1.26.0', error: expect.stringContaining('permiso') })
+    expect(await a.instalar(vi.fn(), async () => true)).toBe(true)
+  })
+
+  it('la orden de UAC cita las rutas y sale con error si se cancela', () => {
+    expect(ordenRunAs("C:\\Temp\\O'rbe\\Orbe-Setup.exe", ['/S', '--force-run'])).toBe(
+      "try { Start-Process -FilePath 'C:\\Temp\\O''rbe\\Orbe-Setup.exe' -ArgumentList '/S','--force-run' -Verb RunAs -ErrorAction Stop } catch { exit 1 }"
+    )
   })
 })
 

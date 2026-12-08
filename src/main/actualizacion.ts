@@ -76,6 +76,7 @@ export class Actualizador {
   private actual: EstadoActualizacion = { fase: 'nada' }
   private archivo: string | null = null
   private ocupado = false
+  private instalando = false
 
   constructor(private readonly d: DepsActualizador) {}
 
@@ -153,18 +154,45 @@ export class Actualizador {
   /**
    * Windows: el instalador en silencio, que vuelve a abrir Orbe (`--force-run`). Sin `/allusers`: en el PC del usuario
    * (15-nov) el instalador eligió él solo dónde instalar sin hacerle caso, y la copia que sobre la quita
-   * `borrarCopiasAntiguas` al arrancar la nueva. Devuelve true si hay que salir para dejarle instalar.
+   * `borrarCopiasAntiguas` al arrancar la nueva. Desde la 1.28.0 (`perMachine: true`) el instalador exige administrador
+   * (`requireAdministrator`): un `spawn` normal falla con EACCES, así que se lanza por UAC y solo se sale si Windows lo
+   * arrancó. Devuelve true si hay que salir para dejarle instalar.
    * macOS: abre el .dmg para arrastrarlo a Aplicaciones.
    */
-  instalar(abrir: (ruta: string) => void, lanzar: typeof spawn = spawn): boolean {
-    if (this.actual.fase !== 'lista' || !this.archivo || !existsSync(this.archivo)) return false
+  async instalar(abrir: (ruta: string) => void, lanzar: LanzadorAdmin = lanzarComoAdmin): Promise<boolean> {
+    const e = this.actual
+    if (e.fase !== 'lista' || !this.archivo || !existsSync(this.archivo) || this.instalando) return false
     if (this.d.plataforma === 'darwin') {
       abrir(this.archivo)
       return false
     }
-    lanzar(this.archivo, ['/S', '--force-run'], { detached: true, stdio: 'ignore' }).unref()
-    return true
+    this.instalando = true
+    try {
+      if (await lanzar(this.archivo, ['/S', '--force-run'])) return true
+      this.fijar({ fase: 'lista', version: e.version, error: 'Windows no dio permiso para instalar (¿cancelaste el aviso?). Pulsa para intentarlo de nuevo.' })
+      return false
+    } finally {
+      this.instalando = false
+    }
   }
+}
+
+/** Lanza un ejecutable con el permiso de administrador de Windows; true si UAC lo aceptó y arrancó. */
+export type LanzadorAdmin = (exe: string, args: string[]) => Promise<boolean>
+
+/** La orden de PowerShell que pide UAC; si el usuario lo cancela, `Start-Process` falla y sale con código 1. */
+export function ordenRunAs(exe: string, args: string[]): string {
+  const cita = (t: string): string => `'${t.replace(/'/g, "''")}'`
+  return `try { Start-Process -FilePath ${cita(exe)} -ArgumentList ${args.map(cita).join(',')} -Verb RunAs -ErrorAction Stop } catch { exit 1 }`
+}
+
+/** Espera a PowerShell (como mucho 10 min: el aviso de UAC puede quedarse abierto) y no a que termine la instalación. */
+export function lanzarComoAdmin(exe: string, args: string[]): Promise<boolean> {
+  return new Promise((resolver) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ordenRunAs(exe, args)], { windowsHide: true, timeout: 10 * 60_000 }, (error) =>
+      resolver(!error)
+    )
+  })
 }
 
 /**
@@ -252,9 +280,7 @@ export function lanzarDesinstalador(exe: string, args: string[], admin: boolean)
     spawn(exe, args, { detached: true, stdio: 'ignore' }).unref()
     return
   }
-  const cita = (t: string): string => `'${t.replace(/'/g, "''")}'`
-  const ps = `Start-Process -FilePath ${cita(exe)} -ArgumentList ${args.map(cita).join(',')} -Verb RunAs`
-  spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+  spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ordenRunAs(exe, args)], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
 }
 
 /** La cabecera del chat pregunta el estado, recibe los cambios y pide instalar. */

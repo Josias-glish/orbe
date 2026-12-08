@@ -125,7 +125,7 @@ export const CANALES = {
 export type EstadoActualizacion =
   | { fase: 'nada' }
   | { fase: 'descargando'; version: string; progreso: number }
-  | { fase: 'lista'; version: string }
+  | { fase: 'lista'; version: string; /** Por qué no se pudo instalar en el último intento (p. ej. permiso de Windows cancelado). */ error?: string }
   | { fase: 'aviso'; version: string; pagina: string }
 
 /** Un comentario del Compañero y hacia dónde crece la ventana (el globo va al otro lado del personaje). */

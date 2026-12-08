@@ -285,10 +285,17 @@ export class PanelChat {
       actualizar.hidden = e.fase === 'nada'
       actualizar.disabled = e.fase === 'descargando'
       actualizar.textContent =
-        e.fase === 'descargando' ? `Descargando ${e.version}… ${e.progreso} %` : e.fase === 'lista' ? `Instalar ${e.version}` : e.fase === 'aviso' ? `Orbe ${e.version} disponible` : ''
+        e.fase === 'descargando'
+          ? `Descargando ${e.version}… ${e.progreso} %`
+          : e.fase === 'lista'
+            ? `${e.error ? 'Reintentar' : 'Instalar'} ${e.version}`
+            : e.fase === 'aviso'
+              ? `Orbe ${e.version} disponible`
+              : ''
       actualizar.title =
         e.fase === 'lista'
-          ? 'Descargada y comprobada (SHA-256). Al pulsar, Orbe se cierra, se instala y vuelve a abrirse.'
+          ? (e.error ??
+            'Descargada y comprobada (SHA-256). Al pulsar, Windows pide permiso de administrador; después Orbe se cierra, se instala y vuelve a abrirse.')
           : e.fase === 'aviso'
             ? 'Abrir la página de la versión nueva para descargarla'
             : 'Bajando la versión nueva en segundo plano'

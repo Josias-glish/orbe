@@ -792,7 +792,7 @@ app.whenReady().then(async () => {
     }
   })
   const instalarActualizacion = (): void => {
-    if (actualizador.instalar((ruta) => void shell.openPath(ruta))) app.quit()
+    void actualizador.instalar((ruta) => void shell.openPath(ruta)).then((salir) => salir && app.quit())
   }
   registrarActualizacion(orbe.ventana, actualizador, instalarActualizacion)
   if (app.isPackaged && !modoHumo) {

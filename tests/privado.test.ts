@@ -105,6 +105,7 @@ describe('cerebro del Compañero', () => {
     expect(r).toBe('{"comentar":false}')
     expect(visto!.args).toEqual(expect.arrayContaining(['--model', 'haiku', '--tools', '', '--strict-mcp-config', '--no-session-persistence']))
     expect(visto!.env['ANTHROPIC_API_KEY']).toBeUndefined()
+    expect(visto!.env['CLAUDE_CODE_SAFE_MODE']).toBe('1')
     expect(visto!.entrada).toBe('ACTIVIDAD')
   })
 })
