@@ -339,6 +339,15 @@ instalada por máquina en `C:\Program Files\Orbe` (`perMachine: true`). Lo nuevo
 - **QA**: `npm run humo` incluye E2E 1–11 (`informe.e2e`); `tests/e2e/`; reales en `scripts/e2e/` y `router-real`.
 - Rust (Tauri 2): etapa aparte, sin empezar.
 
+v1.28.2 (rama `claude/arranque-actualizacion`, diagnóstico del 8-dic): la 1.28.0 no se actualizaba sola. Con
+`perMachine: true` el instalador pide `requireAdministrator` y el `spawn` normal falla con EACCES, pero Orbe salía igual.
+Ahora `Actualizador.instalar` es asíncrono y lanza por UAC (`lanzarComoAdmin` → `ordenRunAs`, `Start-Process -Verb
+RunAs`); solo sale si UAC lo aceptó; si no, `{ fase: 'lista', error }` y el chip dice «Reintentar». La 1.28.0 y
+anteriores con instalador por máquina no pueden actualizarse a esta: hay que instalar a mano una vez. Router: `pedirHaiku`
+pone `CLAUDE_CODE_SAFE_MODE=1` (variable, no `--safe-mode`, por CLI antiguos). En su PC la llamada bajó de 9–11 s (la
+API solo ~2 s; el resto, arrancar el CLI con plugins) a ~4–6 s, y `router-real` acierta los 3 casos. Sin verificar: que
+`--force-run` reabra Orbe sin elevar tras el UAC, y la causa de un arranque con mucha CPU (~30 s) que no se reprodujo.
+
 El plan vigente es el de `docs/investigacion/PROMPT-CONSTRUCCION.md` (Etapas 5–17; la web solo cuando el usuario diga
 «web»): 6 núcleo agéntico · 7 Google ampliado · 8 control del PC · 9 datos y memoria · 10 subagentes del CLI ·
 11 proactividad · 12 investigación profunda · 13 visión · 14 compañero local · 15 navegador · 16 Orbe para otras
