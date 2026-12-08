@@ -120,6 +120,10 @@ export async function pedirHaiku(o: { rutaCli: string; cwd: string; sistema: str
   mkdirSync(o.cwd, { recursive: true })
   const env: NodeJS.ProcessEnv = { ...process.env }
   for (const v of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_PLUGIN_DIRS']) delete env[v]
+  // Modo seguro: el CLI no carga plugins, hooks, skills ni CLAUDE.md. En el PC del usuario (8-dic) bajó la llamada de
+  // 9–11 s a ~6 s (la API solo usa ~2 s), por debajo del límite de 10 s del router. Variable y no `--safe-mode`: un CLI
+  // antiguo ignora una variable desconocida, pero rechazaría una opción desconocida.
+  env['CLAUDE_CODE_SAFE_MODE'] = '1'
   const args = ['-p', '--output-format', 'json', '--model', o.modelo || 'haiku', '--system-prompt', o.sistema, '--setting-sources', '', '--strict-mcp-config', '--tools', '', '--no-session-persistence']
   const hijo = (o.lanzar ?? spawn)(o.rutaCli, args, { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   const salida = await new Promise<string>((resolver, rechazar) => {
