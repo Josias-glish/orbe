@@ -344,8 +344,12 @@ v1.28.2 (rama `claude/arranque-actualizacion`, diagnóstico del 8-dic): la 1.28.
 Ahora `Actualizador.instalar` es asíncrono y lanza por UAC (`lanzarComoAdmin` → `ordenRunAs`, `Start-Process -Verb
 RunAs`); solo sale si UAC lo aceptó; si no, `{ fase: 'lista', error }` y el chip dice «Reintentar». La 1.28.0 y
 anteriores con instalador por máquina no pueden actualizarse a esta: hay que instalar a mano una vez. Router: `pedirHaiku`
-pone `CLAUDE_CODE_SAFE_MODE=1` (variable, no `--safe-mode`, por CLI antiguos). En su PC la llamada bajó de 9–11 s (la
-API solo ~2 s; el resto, arrancar el CLI con plugins) a ~4–6 s, y `router-real` acierta los 3 casos. Sin verificar: que
+pone `CLAUDE_CODE_SAFE_MODE=1` (variable, no `--safe-mode`, por CLI antiguos); `router-real` acierta los 3 casos. Medido
+con 8 pares alternos: el modo seguro solo ahorra ~0,6 s (mediana sin API 5,07 → 4,44 s) y `disableAllHooks` ~0,3 s,
+ambos dentro del ruido; la primera cifra (9–11 → 4–6 s) salió de medidas seguidas con el equipo cargado y era falsa. El
+coste real es arrancar un CLI por mensaje: ~4 s fijos en su PC (`--bare` ya tarda 3,7 s) + ~1,5 s de API; con el equipo
+cargado, picos de 9 s rozan el límite de 10 s. Un CLI precalentado (`stream-json`, arrancado antes y en espera) responde
+en ~1,7 s desde que se le escribe (5 pares alternos). Sin verificar: que
 `--force-run` reabra Orbe sin elevar tras el UAC, y la causa de un arranque con mucha CPU (~30 s) que no se reprodujo.
 
 El plan vigente es el de `docs/investigacion/PROMPT-CONSTRUCCION.md` (Etapas 5–17; la web solo cuando el usuario diga
