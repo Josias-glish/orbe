@@ -41,6 +41,17 @@ function conRespuesta(respuesta: Response, extra: Partial<typeof OPCIONES> = {})
 const audio = (): Response => new Response(MP3, { status: 200, headers: { 'content-type': 'audio/mpeg' } })
 
 describe('ServicioSintesis', () => {
+  it('con Sol (buildsol.ai) usa /v1/text-to-speech y sus campos', async () => {
+    const { servicio, llamadas } = conRespuesta(audio(), { url: 'https://api.buildsol.ai/v1/', modelo: 'sol', voz: '' })
+    await servicio.sintetizar('Hola.')
+    expect(llamadas[0].url).toBe('https://api.buildsol.ai/v1/text-to-speech')
+    expect(JSON.parse(llamadas[0].init.body as string)).toEqual({ text: 'Hola.', output_format: 'mp3' })
+    const conVoz = conRespuesta(audio(), { url: 'https://api.buildsol.ai', voz: 'v_123' })
+    await conVoz.servicio.sintetizar('Hola.')
+    expect(conVoz.llamadas[0].url).toBe('https://api.buildsol.ai/v1/text-to-speech')
+    expect(JSON.parse(conVoz.llamadas[0].init.body as string).voice_id).toBe('v_123')
+  })
+
   it('pide el audio a /audio/speech con la voz, el estilo y la clave, y devuelve los bytes', async () => {
     const { servicio, llamadas } = conRespuesta(audio())
     const r = await servicio.sintetizar('  Buenas tardes, señor.  ')
@@ -399,12 +410,26 @@ describe('LectorVoz: estilo Jarvis y voz neuronal', () => {
 
   it('si la voz neuronal falla, avisa una vez y sigue con la de Windows', async () => {
     const neuronal: Neuronal = { sintetizar: async () => ({ ok: false, mensaje: 'El servicio de voz ha rechazado la clave.' }) }
-    const t = montar({ activa: true, motor: 'neuronal' }, neuronal)
+    const t = montar({ activa: true, motor: 'neuronal', resumen: false }, neuronal)
     t.lector.empezar()
     t.lector.anexar('Una frase. Otra frase. Tercera. ')
     await esperar(10)
     expect(t.errores).toEqual(['El servicio de voz ha rechazado la clave. Sigo con la voz de Windows.'])
     expect(t.dichos.map((d) => d.text)).toEqual(['Una frase.', 'Otra frase.', 'Tercera.'])
+  })
+
+  it('con «solo lo importante» dice las primeras frases de cada respuesta y nada más', async () => {
+    const neuronal: Neuronal = { sintetizar: async () => ({ ok: false, mensaje: 'x' }) }
+    const t = montar({ activa: true, motor: 'neuronal' }, neuronal)
+    t.lector.empezar()
+    t.lector.anexar('Una frase. Otra frase. Tercera. ')
+    t.lector.terminar()
+    await esperar(10)
+    expect(t.dichos.map((d) => d.text)).toEqual(['Una frase.', 'Otra frase.'])
+    t.lector.empezar()
+    t.lector.anexar('Nueva respuesta. ')
+    await esperar(10)
+    expect(t.dichos.map((d) => d.text)).toContain('Nueva respuesta.')
   })
 
   it('una excepción al pedir el audio también cae a la voz de Windows', async () => {

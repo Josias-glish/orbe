@@ -1,4 +1,5 @@
 import type { Reproductor } from './lector'
+import { medirAudio } from './nivel'
 
 /** Reproduce el audio de la voz neuronal con un elemento de audio del navegador; no se guarda nada en disco. */
 export class ReproductorAudio implements Reproductor {
@@ -10,6 +11,7 @@ export class ReproductorAudio implements Reproductor {
       const url = URL.createObjectURL(new Blob([new Uint8Array(audio)], { type: mime }))
       const elemento = new Audio(url)
       elemento.playbackRate = velocidad
+      medirAudio(elemento)
       const fin = (): void => {
         URL.revokeObjectURL(url)
         if (this.actual === elemento) {

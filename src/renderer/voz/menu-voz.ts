@@ -182,6 +182,19 @@ export class MenuVoz {
     casillaAuto.checked = prefs.autoenviar
     casillaAuto.addEventListener('change', () => this.lector.fijarPrefs({ autoenviar: casillaAuto.checked }))
     auto.append(casillaAuto, el('span', undefined, 'Enviar el mensaje al terminar de dictar'))
+    const opcion = (marcada: boolean, texto: string, alCambiar: (v: boolean) => void): HTMLLabelElement => {
+      const fila = el('label', 'memoria-opcion')
+      const casilla = el('input')
+      casilla.type = 'checkbox'
+      casilla.checked = marcada
+      casilla.addEventListener('change', () => alCambiar(casilla.checked))
+      fila.append(casilla, el('span', undefined, texto))
+      return fila
+    }
+    const resumen = opcion(prefs.resumen, 'Decir solo lo importante (las primeras frases)', (v) => this.lector.fijarPrefs({ resumen: v }))
+    const llamada = opcion(prefs.llamada, 'Modo llamada: escucha sola y envía cuando te callas', (v) =>
+      this.lector.fijarPrefs({ llamada: v, ...(v ? { activa: true } : {}) })
+    )
 
     const dictado = el(
       'p',
@@ -194,7 +207,7 @@ export class MenuVoz {
       ? null
       : el('p', 'memoria-nota', 'Para una voz neuronal más natural, añade ORBE_TTS_KEY (o ORBE_OPENAI_KEY) en el archivo .env.')
 
-    hijos.push(filaVoz, filaVelocidad, filaTono, acciones, auto, dictado)
+    hijos.push(filaVoz, filaVelocidad, filaTono, acciones, resumen, llamada, auto, dictado)
     if (notaNeuronal) hijos.push(notaNeuronal)
     this.menu.replaceChildren(...hijos)
   }

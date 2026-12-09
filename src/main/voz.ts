@@ -96,6 +96,15 @@ export class ServicioDictado {
   }
 }
 
+/** ¿La URL es la API de Sol (buildsol.ai)? */
+export function esSol(url: string): boolean {
+  try {
+    return /(^|\.)buildsol\.ai$/i.test(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
+
 /** Una frase como mucho: la API admite 4096 caracteres, pero cada petición es una frase suelta para empezar a hablar pronto. */
 export const MAX_CARACTERES_SINTESIS = 1000
 
@@ -123,16 +132,23 @@ export class ServicioSintesis {
     const controlador = new AbortController()
     const reloj = setTimeout(() => controlador.abort(), this.o.timeoutMs ?? 30_000)
     try {
-      const respuesta = await (this.o.fetch ?? fetch)(`${normalizarUrlBase(this.o.url)}/audio/speech`, {
+      const base = normalizarUrlBase(this.o.url)
+      // Sol (buildsol.ai) tiene su propia ruta y campos; el resto habla el dialecto de OpenAI.
+      const sol = esSol(base)
+      const respuesta = await (this.o.fetch ?? fetch)(sol ? `${base.replace(/\/v1$/, '')}/v1/text-to-speech` : `${base}/audio/speech`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(this.o.clave ? { authorization: `Bearer ${this.o.clave}` } : {}) },
-        body: JSON.stringify({
-          model: this.o.modelo,
-          voice: this.o.voz,
-          input: limpio,
-          response_format: 'mp3',
-          ...(admiteInstrucciones ? { instructions: this.o.instrucciones } : {})
-        }),
+        body: JSON.stringify(
+          sol
+            ? { text: limpio, output_format: 'mp3', ...(this.o.voz.trim() ? { voice_id: this.o.voz.trim() } : {}) }
+            : {
+                model: this.o.modelo,
+                voice: this.o.voz,
+                input: limpio,
+                response_format: 'mp3',
+                ...(admiteInstrucciones ? { instructions: this.o.instrucciones } : {})
+              }
+        ),
         signal: controlador.signal
       })
       if (!respuesta.ok) {

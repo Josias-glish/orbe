@@ -14,9 +14,15 @@ export interface PrefsVoz {
   motor: MotorVoz
   /** Enviar el mensaje en cuanto termina el dictado. */
   autoenviar: boolean
+  /** Decir solo lo importante: las primeras frases de cada respuesta, no la respuesta entera. */
+  resumen: boolean
+  /** Modo llamada: al terminar de hablar vuelve a escuchar y envía en cuanto te callas. */
+  llamada: boolean
 }
 
-export const PREFS_POR_DEFECTO: PrefsVoz = { activa: false, voz: null, velocidad: 1, tono: 1, motor: 'windows', autoenviar: false }
+export const PREFS_POR_DEFECTO: PrefsVoz = { activa: false, voz: null, velocidad: 1, tono: 1, motor: 'windows', autoenviar: false, resumen: true, llamada: false }
+/** Con «solo lo importante», cuántas frases se dicen de cada respuesta. */
+export const FRASES_RESUMEN = 2
 export const VELOCIDAD_MIN = 0.6
 export const VELOCIDAD_MAX = 1.6
 export const TONO_MIN = 0.5
@@ -105,6 +111,8 @@ export class LectorVoz {
   private estado: EstadoLectura = estadoLecturaInicial()
   private pendiente = ''
   private enCola = 0
+  /** Frases dichas de la respuesta en curso (para «solo lo importante»). */
+  private dichas = 0
   /** Cada vez que se corta la voz cambia: las frases viejas que aún avisen al terminar no cuentan. */
   private generacion = 0
   private readonly escuchas = new Set<() => void>()
@@ -147,7 +155,9 @@ export class LectorVoz {
         velocidad: redondear(typeof c.velocidad === 'number' ? c.velocidad : 1, VELOCIDAD_MIN, VELOCIDAD_MAX, 1),
         tono: redondear(typeof c.tono === 'number' ? c.tono : 1, TONO_MIN, TONO_MAX, 1),
         motor: c.motor === 'neuronal' ? 'neuronal' : 'windows',
-        autoenviar: c.autoenviar === true
+        autoenviar: c.autoenviar === true,
+        resumen: c.resumen !== false,
+        llamada: c.llamada === true
       }
     } catch {
       return { ...PREFS_POR_DEFECTO }
@@ -264,6 +274,7 @@ export class LectorVoz {
     this.cadena = Promise.resolve()
     this.enCola = 0
     this.pendiente = ''
+    this.dichas = 0
     this.estado = estadoLecturaInicial()
     this.neuronalCaida = false
     this.avisadoFalloWindows = false
@@ -280,7 +291,12 @@ export class LectorVoz {
   private volcar(final: boolean): void {
     const { frases, resto } = extraerFrases(this.pendiente, this.estado, final)
     this.pendiente = resto
-    for (const f of frases) this.hablar(f)
+    for (const f of frases) {
+      // ponytail: «lo importante» = las primeras frases; un resumen hecho por el modelo costaría otra llamada.
+      if (this.prefs.resumen && this.dichas >= FRASES_RESUMEN) return
+      this.dichas++
+      this.hablar(f)
+    }
   }
 
   private hablar(frase: string): void {

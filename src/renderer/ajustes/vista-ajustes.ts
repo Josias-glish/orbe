@@ -44,6 +44,7 @@ const PREAJUSTES_DICTADO: Preajuste[] = [
 
 const PREAJUSTES_VOZ: Preajuste[] = [
   { id: 'openai', nombre: 'OpenAI', url: URL_OPENAI, modelo: 'gpt-4o-mini-tts', voz: 'onyx', nota: 'Es de pago (céntimos por respuesta). Suena muy natural y entiende el estilo «Jarvis».' },
+  { id: 'sol', nombre: 'Sol (buildsol.ai)', url: 'https://api.buildsol.ai', modelo: 'sol', voz: '', nota: 'Pega tu clave de Sol abajo. Plan gratis: 10 000 caracteres. «Voz» vacía = la voz por defecto (o pon el id de una de tus voces).' },
   { id: 'kokoro', nombre: 'Kokoro en tu PC (gratis)', url: 'http://localhost:8880/v1', modelo: 'kokoro', voz: 'em_alex', nota: 'Servidor Kokoro-FastAPI en tu PC, sin clave. Voz en español: em_alex (hombre) o ef_dora (mujer).' },
   { id: 'otro', nombre: 'Otro servicio compatible con OpenAI', url: '', modelo: '', voz: '' }
 ]
@@ -114,6 +115,8 @@ export class VistaAjustes {
   private info: InfoChat | null = null
   /** v2:interfaz — «Cargar tu diseño 3D»: si hay uno propio en uso y el último resultado. */
   private disenoPropio = false
+  /** El nombre del diseño propio (de su calibración), para la opción «Personaje 3D». */
+  private disenoNombre: string | undefined
   private disenoMensaje: { texto: string; error: boolean } | null = null
   private disenoOcupado = false
 
@@ -136,7 +139,9 @@ export class VistaAjustes {
     this.vision = await window.orbe.visionEstado().catch(() => null)
     await this.conectores.cargar() // v2:conectores
     this.info = await window.orbe.chatInfo().catch(() => null)
-    this.disenoPropio = (await window.orbe.disenoEstado().catch(() => null))?.propio ?? false
+    const diseno = await window.orbe.disenoEstado().catch(() => null)
+    this.disenoPropio = diseno?.propio ?? false
+    this.disenoNombre = diseno?.nombre
     this.disenoMensaje = null
     try {
       this.vista = await window.orbe.configLeer()
@@ -467,7 +472,7 @@ export class VistaAjustes {
     // --- Personaje y avisos ---
     const apariencia = this.selector(
       [
-        { id: '3d', nombre: 'Personaje 3D (el conejo)' },
+        { id: '3d', nombre: `Personaje 3D (${this.disenoPropio ? (this.disenoNombre ?? 'tu diseño') : 'el conejo'})` },
         { id: 'personaje', nombre: 'Personaje dibujado (20 diseños)' },
         { id: 'rive', nombre: 'Personaje de Rive (archivo .riv)' },
         { id: 'orbe', nombre: 'Orbe clásico (sin cara)' }
@@ -663,7 +668,7 @@ export class VistaAjustes {
       this.campo(
         'Tu diseño 3D',
         fila,
-        `${this.disenoPropio ? 'Ahora se ve tu diseño.' : 'Ahora se ve el conejo.'} Un archivo .glb o .gltf de hasta 40 MB; se copia a la carpeta de datos de Orbe. Si no se puede cargar, vuelve el conejo.`
+        `${this.disenoPropio ? 'Ahora se ve tu diseño.' : 'Ahora se ve el conejo.'} Un archivo .glb o .gltf de hasta 64 MB; se copia a la carpeta de datos de Orbe. Si no se puede cargar, vuelve el conejo.`
       )
     ]
     if (this.disenoMensaje) hijos.push(el('p', this.disenoMensaje.error ? 'memoria-error' : 'memoria-nota', this.disenoMensaje.texto))
@@ -692,6 +697,7 @@ export class VistaAjustes {
 
   private alCambiarDiseno(propio: boolean, texto: string, b: Borrador): void {
     this.disenoPropio = propio
+    if (!propio) this.disenoNombre = undefined
     if (this.vista?.apariencia === '3d') {
       window.dispatchEvent(new CustomEvent('orbe:figura'))
       this.disenoMensaje = { texto, error: false }

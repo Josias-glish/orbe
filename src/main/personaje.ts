@@ -18,7 +18,7 @@ function rutaWasmRive(): string {
 }
 
 /** Un modelo 3D razonable para la esquina pesa de cientos de KB a pocos MB. */
-const MODELO_MAX_BYTES = 40 * 1024 * 1024
+const MODELO_MAX_BYTES = 64 * 1024 * 1024
 
 /** El conejo que trae Orbe (resources/personaje), dentro o fuera del instalador. */
 export function rutaModeloIncluido(): string {
@@ -33,7 +33,7 @@ export function rutaModeloIncluido(): string {
 export function motivoDisenoNoValido(nombre: string, datos: Uint8Array): string | null {
   const ext = extname(nombre).toLowerCase()
   if (ext !== '.glb' && ext !== '.gltf') return 'El diseño tiene que ser un archivo .glb o .gltf.'
-  if (datos.length > MODELO_MAX_BYTES) return 'El diseño pesa más de 40 MB.'
+  if (datos.length > MODELO_MAX_BYTES) return 'El diseño pesa más de 64 MB.'
   if (datos.length < 20) return 'El archivo está vacío o incompleto.'
   const b = Buffer.from(datos.buffer, datos.byteOffset, datos.byteLength)
   if (ext === '.glb') {
@@ -139,9 +139,14 @@ export function registrarPersonaje(opciones: { ventana: VentanaOrbe; config: Con
 
   // «Cargar tu diseño 3D» (Ajustes → Personaje): el archivo se valida y se copia a <datos>/personaje; nunca se usa
   // desde su sitio original (podría moverse o borrarse).
-  ipcMain.handle(CANALES.disenoEstado, (e): { propio: boolean } => {
+  ipcMain.handle(CANALES.disenoEstado, async (e): Promise<{ propio: boolean; nombre?: string }> => {
     if (!propia(e)) throw new Error('Remitente no autorizado')
-    return { propio: rutaDisenoPropio() !== null }
+    const ruta = rutaDisenoPropio()
+    if (!ruta) return { propio: false }
+    const nombre = await readFile(ruta.replace(/\.(glb|gltf)$/i, '.json'), 'utf8')
+      .then((t) => (JSON.parse(t) as { nombre?: unknown }).nombre)
+      .catch(() => undefined)
+    return { propio: true, ...(typeof nombre === 'string' && nombre.trim() ? { nombre: nombre.trim().slice(0, 40) } : {}) }
   })
   ipcMain.handle(CANALES.disenoCargar, async (e): Promise<ResultadoDiseno3d | null> => {
     if (!propia(e)) throw new Error('Remitente no autorizado')
@@ -154,7 +159,7 @@ export function registrarPersonaje(opciones: { ventana: VentanaOrbe; config: Con
     if (!origen) return null
     try {
       // El tamaño se mira antes de leerlo: un archivo enorme no llega a cargarse en memoria.
-      if ((await stat(origen)).size > MODELO_MAX_BYTES) return { ok: false, error: 'El diseño pesa más de 40 MB.' }
+      if ((await stat(origen)).size > MODELO_MAX_BYTES) return { ok: false, error: 'El diseño pesa más de 64 MB.' }
       const motivo = motivoDisenoNoValido(origen, await readFile(origen))
       if (motivo) return { ok: false, error: motivo }
       await mkdir(carpetaDiseno(), { recursive: true })
