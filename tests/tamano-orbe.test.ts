@@ -27,6 +27,16 @@ describe('tamaño del personaje', () => {
     expect(validarPeticion({ ...base, tamano: 1000 }).ok).toBe(false)
   })
 
+  it('tu diseño 3D y el conejo son dos opciones: elegir el conejo no borra el diseño', () => {
+    expect(resolverConfig({}, {}).modeloPropio).toBe(true)
+    expect(resolverConfig({ ORBE_MODELO_PROPIO: 'no' }, {}).modeloPropio).toBe(false)
+    const conejo = validarPeticion({ ...base, apariencia: '3d', modeloPropio: false })
+    expect(conejo.ok && conejo.cambios['ORBE_MODELO_PROPIO']).toBe('no')
+    const propio = validarPeticion({ ...base, modeloPropio: true })
+    expect(propio.ok && propio.cambios['ORBE_MODELO_PROPIO']).toBe('si')
+    expect(validarPeticion({ ...base, modeloPropio: 'quizá' }).ok).toBe(false)
+  })
+
   it('la ventana plegada, el bocadillo y la parte del personaje del panel crecen con él', async () => {
     const g = await import('../src/main/geometria')
     g.fijarLadoOrbe(300)

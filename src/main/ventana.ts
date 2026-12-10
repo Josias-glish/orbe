@@ -130,7 +130,8 @@ export class VentanaOrbe {
 
     // La caja del personaje mide lo que diga Ajustes (la hoja de estilos trae 150 px).
     this.ventana.webContents.on('dom-ready', () => {
-      void this.ventana.webContents.insertCSS(`:root { --caja-orbe: ${LADO_ORBE}px; }`).catch(() => undefined)
+      // html:root pesa más que el :root de la hoja: gana aunque la hoja llegue después (en desarrollo, Vite la inyecta tarde).
+      void this.ventana.webContents.insertCSS(`html:root { --caja-orbe: ${LADO_ORBE}px; }`).catch(() => undefined)
     })
     this.registrarIpc()
     this.cargar()

@@ -91,7 +91,18 @@ ligeras en `Downloads\wyvern-opciones\`); Nox quedó en `personaje\respaldo-nox\
 GLB (patas estiradas como un palo); three.js lo pinta bien, así que se edita con `@gltf-transform`, no con Blender.
 `nombre` de la calibración da el texto de la opción de Ajustes («Personaje 3D (el dragón)»).
 v1.29.1: `ORBE_TAMANO` (Ajustes → Personaje → Tamaño: 150/220/300/340) fija el lado de la caja del personaje; `fijarLadoOrbe()`
-escala la ventana plegada, el bocadillo y la parte del personaje del panel, y la caja CSS (`--caja-orbe`) se inyecta al cargar.
+escala la ventana plegada, el bocadillo y la parte del personaje del panel, y la caja CSS (`--caja-orbe`) se inyecta al cargar
+como `html:root` (con `:root` perdía en desarrollo: Vite inyecta la hoja después). `ORBE_MODELO_PROPIO` (si/no): el diseño 3D
+cargado y el conejo son dos opciones de «Figura»; elegir el conejo ya no borra el .glb («Borrar tu diseño» sí). El encuadre con
+`encuadre.ancho` se mide en cada cuadro y se aleja al instante (las alas ya no se salen); sin la manita 👋 del saludo; insignia de
+avisos y píldora «Trabajando…/Detener» rediseñadas. En desarrollo, Vite no vigila el `.env` (`envDir` del renderer): Ajustes lo
+reescribe al reiniciar y antes la ventana relanzada quedaba en blanco.
+Varios diseños 3D: cada .glb/.gltf de `<userData>/personaje/` es una opción de «Figura» (id = nombre del archivo);
+`elegido.txt` dice cuál se ve (`disenoElegir`, al momento si ya hay un diseño en pantalla). «Cargar tu diseño 3D» suma uno
+nuevo (nunca pisa) y copia el .json de al lado. Bajo «Figura» sale el crédito: `credito` del .json o `asset.extras` del GLB
+(Sketchfab), con enlace al original. `auto-esqueleto.ts` deduce clips (reposo/tarea/emoción/saludo) por nombre cuando el
+.json no los da. Modelos fuente en `modelos/`: `drogon/` (CC BY 4.0, va al repo); `wyvern/` (Sketchfab Standard, en
+`.gitignore`: solo local, no redistribuible).
 
 v1.7.0 (**Etapa 1, Gmail**: OAuth de escritorio, `gmail_buscar`, `gmail_leer`, `gmail_borrador`, botón Conectar).
 

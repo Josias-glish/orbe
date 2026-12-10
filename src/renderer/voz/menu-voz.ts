@@ -14,6 +14,8 @@ function el<K extends keyof HTMLElementTagNameMap>(etiqueta: K, clase?: string, 
 export class MenuVoz {
   private info: InfoVoz | null = null
   private botonParar: HTMLButtonElement | null = null
+  /** Dónde se pintan los controles: el menú de la cabecera o el grupo de Ajustes que los muestre ahora. */
+  private destino: HTMLElement
   private readonly menus: { anunciarApertura(): void }
 
   constructor(
@@ -21,6 +23,7 @@ export class MenuVoz {
     private readonly menu: HTMLElement,
     private readonly lector: LectorVoz
   ) {
+    this.destino = menu
     this.menus = registrarMenu('voz', () => this.cerrar())
     boton.addEventListener('click', (e) => {
       e.stopPropagation()
@@ -54,6 +57,7 @@ export class MenuVoz {
     }
     this.menu.hidden = false
     this.boton.setAttribute('aria-expanded', 'true')
+    this.destino = this.menu
     this.pintar()
   }
 
@@ -106,7 +110,7 @@ export class MenuVoz {
       motor.setAttribute('aria-label', 'Motor de voz')
       for (const [valor, texto] of [
         ['windows', `Voces de ${SO.nombre} (gratis, sin conexión)`],
-        ['neuronal', `Voz neuronal «${this.info?.vozNeuronal ?? ''}» (más natural, con tu clave)`]
+        ['neuronal', `Voz neuronal «${this.info?.vozNeuronal || 'por defecto'}» (más natural, con tu clave)`]
       ] as const) {
         const opcion = el('option', undefined, texto)
         opcion.value = valor
@@ -176,12 +180,6 @@ export class MenuVoz {
     this.botonParar = parar
     acciones.append(probar, parar)
 
-    const auto = el('label', 'memoria-opcion')
-    const casillaAuto = el('input')
-    casillaAuto.type = 'checkbox'
-    casillaAuto.checked = prefs.autoenviar
-    casillaAuto.addEventListener('change', () => this.lector.fijarPrefs({ autoenviar: casillaAuto.checked }))
-    auto.append(casillaAuto, el('span', undefined, 'Enviar el mensaje al terminar de dictar'))
     const opcion = (marcada: boolean, texto: string, alCambiar: (v: boolean) => void): HTMLLabelElement => {
       const fila = el('label', 'memoria-opcion')
       const casilla = el('input')
@@ -200,15 +198,24 @@ export class MenuVoz {
       'p',
       'memoria-nota',
       this.info?.dictado
-        ? `Dictado listo (${this.info.modelo}, idioma ${this.info.idioma}). Pulsa el micrófono, habla y vuelve a pulsarlo.`
-        : 'Dictado sin configurar: añade ORBE_STT_KEY (o ORBE_OPENAI_KEY) en el archivo .env para poder dictar.'
+        ? `Dictado listo (${this.info.modelo}, idioma ${this.info.idioma}). Pulsa el micrófono, habla y vuelve a pulsarlo: se envía solo.`
+        : 'Dictado sin configurar: elige un servicio en «Dictado (micrófono)», aquí abajo.'
     )
-    const notaNeuronal = neuronal
-      ? null
-      : el('p', 'memoria-nota', 'Para una voz neuronal más natural, añade ORBE_TTS_KEY (o ORBE_OPENAI_KEY) en el archivo .env.')
+    const notaNeuronal = neuronal ? null : el('p', 'memoria-nota', 'Para una voz neuronal más natural, elige un servicio en «Voz neuronal», aquí abajo.')
 
-    hijos.push(filaVoz, filaVelocidad, filaTono, acciones, resumen, llamada, auto, dictado)
+    hijos.push(filaVoz, filaVelocidad, filaTono, acciones, resumen, llamada, dictado)
     if (notaNeuronal) hijos.push(notaNeuronal)
-    this.menu.replaceChildren(...hijos)
+    this.destino.replaceChildren(...hijos)
+  }
+
+  /** Pinta estos mismos controles dentro de otro sitio: el grupo «Voz y dictado» de Ajustes. */
+  async pintarEn(destino: HTMLElement): Promise<void> {
+    try {
+      this.info = await window.orbe.vozInfo()
+    } catch {
+      this.info = null
+    }
+    this.destino = destino
+    this.pintar()
   }
 }

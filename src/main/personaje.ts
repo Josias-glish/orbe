@@ -1,8 +1,8 @@
 import { app, dialog, ipcMain, screen } from 'electron'
-import { existsSync } from 'node:fs'
-import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises'
-import { dirname, extname, join } from 'node:path'
-import { CANALES, type CalibracionModelo, type RecursosPersonaje, type ResultadoDiseno3d } from '../shared/tipos'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { copyFile, mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, extname, join } from 'node:path'
+import { CANALES, type CalibracionModelo, type CreditoDiseno, type Diseno3d, type RecursosPersonaje, type ResultadoDiseno3d } from '../shared/tipos'
 import type { Config } from './entorno'
 import type { VentanaOrbe } from './ventana'
 import { Vigia } from './vigia'
@@ -55,17 +55,91 @@ export function motivoDisenoNoValido(nombre: string, datos: Uint8Array): string 
 /** Carpeta de datos de Orbe donde se copia el diseño 3D propio. */
 const carpetaDiseno = (): string => join(app.getPath('userData'), 'personaje')
 
-/** El diseño 3D propio que cargó el usuario, si lo hay. */
-function rutaDisenoPropio(): string | null {
-  for (const ext of ['.glb', '.gltf']) {
-    const ruta = join(carpetaDiseno(), `diseno-propio${ext}`)
-    if (existsSync(ruta)) return ruta
+/** Qué diseño se ve (su id). Vive junto a los diseños: elegir uno no toca el .env ni reinicia. */
+const archivoElegido = (): string => join(carpetaDiseno(), 'elegido.txt')
+const ID_DISENO = /^[\w.-]{1,80}$/
+
+/** Los diseños guardados: cada .glb/.gltf de la carpeta (id = nombre sin extensión), «diseno-propio» el primero. */
+function rutasDisenos(): Map<string, string> {
+  let nombres: string[] = []
+  try {
+    nombres = readdirSync(carpetaDiseno())
+  } catch {
+    // sin carpeta: ninguno
   }
-  return null
+  const primero = (n: string): number => (n.startsWith('diseno-propio.') ? 0 : 1)
+  const disenos = new Map<string, string>()
+  for (const n of nombres.sort((a, b) => primero(a) - primero(b) || a.localeCompare(b))) {
+    const ext = extname(n).toLowerCase()
+    const id = n.slice(0, -ext.length)
+    if ((ext === '.glb' || ext === '.gltf') && ID_DISENO.test(id) && !disenos.has(id)) disenos.set(id, join(carpetaDiseno(), n))
+  }
+  return disenos
 }
 
-async function quitarDisenoPropio(): Promise<void> {
-  for (const ext of ['.glb', '.gltf']) await rm(join(carpetaDiseno(), `diseno-propio${ext}`), { force: true })
+/** El diseño que se ve: el elegido si sigue ahí; si no, el primero. */
+function disenoElegido(): { id: string; ruta: string } | null {
+  const disenos = rutasDisenos()
+  let id = ''
+  try {
+    id = readFileSync(archivoElegido(), 'utf8').trim()
+  } catch {
+    // nunca se eligió: el primero
+  }
+  const ruta = disenos.get(id)
+  if (ruta) return { id, ruta }
+  const [primero] = disenos
+  return primero ? { id: primero[0], ruta: primero[1] } : null
+}
+
+/** El JSON de un glTF: el primer bloque de un .glb (sin leer la malla) o el .gltf entero. null si no se puede leer. */
+async function leerJsonGltf(ruta: string): Promise<unknown> {
+  try {
+    const f = await open(ruta, 'r')
+    try {
+      const cab = Buffer.alloc(20)
+      await f.read(cab, 0, 20, 0)
+      if (cab.toString('latin1', 0, 4) !== 'glTF') return JSON.parse(await readFile(ruta, 'utf8')) as unknown
+      const largo = cab.readUInt32LE(12)
+      if (largo > 16 * 1024 * 1024) return null
+      const json = Buffer.alloc(largo)
+      await f.read(json, 0, largo, 20)
+      return JSON.parse(json.toString('utf8')) as unknown
+    } finally {
+      await f.close()
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Quién hizo el diseño: el «credito» de su .json de calibración o, si no lo tiene, asset.extras del GLB (author,
+ * license, source, title: lo que deja Sketchfab al descargar). La dirección que Sketchfab pega tras el nombre se quita.
+ */
+export function creditoDe(calibracion: unknown, extras: unknown): CreditoDiseno | undefined {
+  const texto = (x: unknown): string | undefined =>
+    typeof x === 'string' && x.trim() ? x.trim().replace(/\s*\(https?:[^)]*\)\s*$/, '').slice(0, 120) || undefined : undefined
+  const enlace = (x: unknown): string | undefined => (typeof x === 'string' && /^https:\/\/\S+$/.test(x.trim()) ? x.trim() : undefined)
+  const c = (calibracion as { credito?: unknown } | null)?.credito
+  const e = extras
+  const r: CreditoDiseno =
+    c && typeof c === 'object'
+      ? { autor: texto((c as Record<string, unknown>).autor), licencia: texto((c as Record<string, unknown>).licencia), fuente: enlace((c as Record<string, unknown>).fuente), titulo: texto((c as Record<string, unknown>).titulo) }
+      : e && typeof e === 'object'
+        ? { autor: texto((e as Record<string, unknown>).author), licencia: texto((e as Record<string, unknown>).license), fuente: enlace((e as Record<string, unknown>).source), titulo: texto((e as Record<string, unknown>).title) }
+        : {}
+  const limpio = Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined)) as CreditoDiseno
+  return Object.keys(limpio).length ? limpio : undefined
+}
+
+const esJson = (t: string): boolean => {
+  try {
+    JSON.parse(t)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Lee el GLB (o un .gltf que lo lleve todo dentro) y, si existe a su lado, su calibración (mismo nombre con .json). */
@@ -109,7 +183,7 @@ export function registrarPersonaje(opciones: { ventana: VentanaOrbe; config: Con
     if (!propia(e)) throw new Error('Remitente no autorizado')
     if (config.apariencia === '3d') {
       // El diseño que cargó el usuario manda; si no se puede leer, vuelve el conejo (decisión del usuario).
-      const propio = rutaDisenoPropio()
+      const propio = config.modeloPropio ? disenoElegido()?.ruta : null
       let aviso: string | undefined
       if (propio) {
         try {
@@ -139,14 +213,17 @@ export function registrarPersonaje(opciones: { ventana: VentanaOrbe; config: Con
 
   // «Cargar tu diseño 3D» (Ajustes → Personaje): el archivo se valida y se copia a <datos>/personaje; nunca se usa
   // desde su sitio original (podría moverse o borrarse).
-  ipcMain.handle(CANALES.disenoEstado, async (e): Promise<{ propio: boolean; nombre?: string }> => {
+  ipcMain.handle(CANALES.disenoEstado, async (e): Promise<{ disenos: Diseno3d[]; elegido: string | null }> => {
     if (!propia(e)) throw new Error('Remitente no autorizado')
-    const ruta = rutaDisenoPropio()
-    if (!ruta) return { propio: false }
-    const nombre = await readFile(ruta.replace(/\.(glb|gltf)$/i, '.json'), 'utf8')
-      .then((t) => (JSON.parse(t) as { nombre?: unknown }).nombre)
-      .catch(() => undefined)
-    return { propio: true, ...(typeof nombre === 'string' && nombre.trim() ? { nombre: nombre.trim().slice(0, 40) } : {}) }
+    const disenos = await Promise.all(
+      [...rutasDisenos()].map(async ([id, ruta]): Promise<Diseno3d> => {
+        const calibracion = (await readFile(ruta.replace(/\.(glb|gltf)$/i, '.json'), 'utf8').then((t) => JSON.parse(t) as unknown).catch(() => null)) as { nombre?: unknown } | null
+        const nombre = typeof calibracion?.nombre === 'string' && calibracion.nombre.trim() ? calibracion.nombre.trim().slice(0, 40) : id
+        const credito = creditoDe(calibracion, ((await leerJsonGltf(ruta)) as { asset?: { extras?: unknown } } | null)?.asset?.extras)
+        return { id, nombre, ...(credito ? { credito } : {}) }
+      })
+    )
+    return { disenos, elegido: disenoElegido()?.id ?? null }
   })
   ipcMain.handle(CANALES.disenoCargar, async (e): Promise<ResultadoDiseno3d | null> => {
     if (!propia(e)) throw new Error('Remitente no autorizado')
@@ -162,9 +239,17 @@ export function registrarPersonaje(opciones: { ventana: VentanaOrbe; config: Con
       if ((await stat(origen)).size > MODELO_MAX_BYTES) return { ok: false, error: 'El diseño pesa más de 64 MB.' }
       const motivo = motivoDisenoNoValido(origen, await readFile(origen))
       if (motivo) return { ok: false, error: motivo }
+      // Se suma a los que ya hay (nunca pisa otro): mismo nombre que el archivo, con -2, -3… si ya existe.
       await mkdir(carpetaDiseno(), { recursive: true })
-      await quitarDisenoPropio()
-      await copyFile(origen, join(carpetaDiseno(), `diseno-propio${extname(origen).toLowerCase()}`))
+      const base = basename(origen, extname(origen)).replace(/[^\w.-]+/g, '-').slice(0, 60) || 'diseno'
+      const ocupados = rutasDisenos()
+      let id = base
+      for (let n = 2; ocupados.has(id) || existsSync(join(carpetaDiseno(), `${id}.json`)); n++) id = `${base}-${n}`
+      await copyFile(origen, join(carpetaDiseno(), `${id}${extname(origen).toLowerCase()}`))
+      // Su calibración (y crédito), si viene al lado con el mismo nombre.
+      const calibracion = await readFile(origen.replace(/\.(glb|gltf)$/i, '.json'), 'utf8').catch(() => null)
+      if (calibracion && calibracion.length < 1024 * 1024 && esJson(calibracion)) await writeFile(join(carpetaDiseno(), `${id}.json`), calibracion)
+      await writeFile(archivoElegido(), id)
       return { ok: true }
     } catch (error) {
       return { ok: false, error: `No he podido copiar el diseño: ${error instanceof Error ? error.message : String(error)}` }
@@ -172,7 +257,14 @@ export function registrarPersonaje(opciones: { ventana: VentanaOrbe; config: Con
   })
   ipcMain.handle(CANALES.disenoQuitar, async (e): Promise<void> => {
     if (!propia(e)) throw new Error('Remitente no autorizado')
-    await quitarDisenoPropio()
+    const elegido = disenoElegido()
+    if (elegido) await rm(elegido.ruta, { force: true })
+  })
+  ipcMain.handle(CANALES.disenoElegir, async (e, id: unknown): Promise<boolean> => {
+    if (!propia(e)) throw new Error('Remitente no autorizado')
+    if (typeof id !== 'string' || !rutasDisenos().has(id)) return false
+    await writeFile(archivoElegido(), id)
+    return true
   })
 
   if (config.apariencia === 'orbe') return

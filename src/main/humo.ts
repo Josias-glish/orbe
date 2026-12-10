@@ -3,7 +3,7 @@ import { CANALES, type ResultadoMemoria } from '../shared/tipos'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { guardarAjustes, leerAjustes } from './ajustes'
-import { ALTO_EXTRA_ORBE, HOLGURA_ORBE, TAM_COLAPSADO, TAM_PANEL_MIN, panelDeVentana, posicionPorDefecto } from './geometria'
+import { ALTO_EXTRA_ORBE, HOLGURA_ORBE, LADO_ORBE, TAM_COLAPSADO, TAM_PANEL_MIN, panelDeVentana, posicionPorDefecto } from './geometria'
 import { CANAL_MODO_TURNO, SKILL_ASESORIA, type AvisoModo } from '../shared/modos'
 import { CANALES_SEGUNDO_PLANO, TITULO_VENTANA_SEGUNDO_PLANO, type TareaSegundoPlano } from '../shared/segundo-plano'
 import { PUERTO_PUENTE_CHROME } from '../shared/puente-chrome'
@@ -1081,7 +1081,8 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
       await capturar('14a-bocadillo')
       await pulsar('#bocadillo button[title="Cerrar"]')
       await esperar(500)
-      comprobar('✕ lo cierra y la ventana vuelve a ser el personaje', (await js<boolean>(`document.getElementById('bocadillo').hidden`)) && orbe.ventana.getBounds().width <= 152, orbe.ventana.getBounds())
+      // v1.29.1: el lado del personaje es configurable (ORBE_TAMANO); la ventana vuelve a su tamaño, sin el bocadillo.
+      comprobar('✕ lo cierra y la ventana vuelve a ser el personaje', (await js<boolean>(`document.getElementById('bocadillo').hidden`)) && orbe.ventana.getBounds().width <= LADO_ORBE + 2, orbe.ventana.getBounds())
       orbe.establecerExpandido(true)
       await esperar(500)
       await pulsar('#personaje-boton')
@@ -1237,10 +1238,11 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await esperarSelector('#ajustes:not([hidden]) .ajuste-seccion', 3000)
     comprobar('la configuración se abre y esconde el chat', (await js<boolean>(`document.querySelector('.panel-cuerpo').hidden`)) && (await existe('#ajustes-boton[aria-pressed="true"]')))
     // v2: ocho secciones, con la nueva de Chrome (parte Chrome).
-    comprobar('tiene las ocho secciones (con «Identidad», «Conectores», «Chrome» y «Visión»)', (await textosDe('#ajustes .ajuste-titulo')).length === 8, await textosDe('#ajustes .ajuste-titulo'))
+    // «Voz y dictado» trae dentro sus dos apartados (dictado y voz neuronal) como títulos propios.
+    comprobar('tiene sus títulos (con «Voz y dictado», «Identidad», «Conectores», «Chrome» y «Visión»)', (await textosDe('#ajustes .ajuste-titulo')).length === 9, await textosDe('#ajustes .ajuste-titulo'))
     comprobar('el menú de la configuración ofrece Claude (CLI y API) y otras IA', (await textoDe('#ajustes select[aria-label="Quién responde"]')).includes('Otra IA compatible con OpenAI'))
-    comprobar('la configuración se organiza en 7 grupos más Consumo, Memoria, Voz, Fondo y Tutorial', (await contar('#ajustes .ajustes-grupo[data-grupo]')) === 7 && (await contar('#ajustes .ajustes-grupo[data-aparte]')) === 5)
-    comprobar('los grupos llevan iconos dibujados, no emojis', (await contar('#ajustes .ajustes-grupo-icono svg')) === 12)
+    comprobar('la configuración se organiza en 6 grupos (voz y dictado juntos) más Consumo, Memoria, Fondo y Tutorial', (await contar('#ajustes .ajustes-grupo[data-grupo]')) === 6 && (await contar('#ajustes .ajustes-grupo[data-aparte]')) === 4)
+    comprobar('los grupos llevan iconos dibujados, no emojis', (await contar('#ajustes .ajustes-grupo-icono svg')) === 10)
     comprobar('la barra lateral solo deja Chat, Agentes, Tareas, Métricas, Memoria y Configuración', (await js<string[]>(`[...document.querySelectorAll('#carril > button')].filter((b) => b.offsetParent !== null).map((b) => b.id)`)).join() === 'chat-boton,personaje-boton,tareas-boton,metricas-boton,memoria-boton,ajustes-boton')
     await js(`document.querySelector('#ajustes .ajustes-grupo[data-aparte="uso"]').click()`)
     comprobar('«Consumo» se abre desde Configuración', await esperarSelector('#uso:not([hidden])', 2000) && (await js<boolean>(`document.getElementById('ajustes').hidden`)))
@@ -1384,28 +1386,35 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     comprobar('el orbe pasa a «escuchando»', v.orbeGrabando === 'escuchando', v.orbeGrabando)
     await capturar('10b-grabando')
     await pulsar('#microfono')
-    comprobar('al terminar, el texto dictado aparece en el campo', await (async () => {
+    // Lo dictado se envía solo, en cuanto llega la transcripción.
+    comprobar('al terminar, el mensaje dictado se envía solo', await esperarSelector('.msg.usuario', 8000), await estadoLinea())
+    v.enviado = await textoDe('.msg.usuario .contenido-plano')
+    comprobar('con el texto dictado', v.enviado === 'Texto dictado de prueba', v.enviado)
+    comprobar('ya no graba', !(await existe('#microfono.grabando')))
+    await capturar('10c-dictado')
+    await esperarFin(15_000)
+    comprobar('el orbe vuelve a reposo al acabar la respuesta', await (async () => {
       const limite = Date.now() + 8000
       while (Date.now() < limite) {
-        if ((await campo()).includes('Texto dictado de prueba')) return true
-        await esperar(150)
+        if ((await estadoOrbe()) === 'reposo') return true
+        await esperar(200)
       }
       return false
-    })(), await campo())
-    comprobar('ya no graba y la línea de estado se limpia', !(await existe('#microfono.grabando')) && (await estadoLinea()) === '', await estadoLinea())
-    comprobar('el orbe vuelve a reposo', (await estadoOrbe()) === 'reposo')
-    await capturar('10c-dictado')
+    })(), await estadoOrbe())
 
-    // 10d. Dictar sobre lo que ya hay escrito lo añade con un espacio
+    // 10d. Dictar sobre lo que ya hay escrito lo añade con un espacio y lo envía todo
+    await nuevaConversacionHumo()
     await escribir('Hola,')
     await pulsar('#microfono')
     await esperarSelector('#microfono.grabando', 4000)
     await esperar(2000) // 1,2 s quedaba al límite (intermitente; causa probable, no verificada: con el micrófono falso en silencio no llega a MIN_BYTES)
     await pulsar('#microfono')
-    await esperar(2500)
-    v.estadoAnadir = await estadoLinea()
-    comprobar('lo dictado se añade a lo escrito', (await campo()) === 'Hola, Texto dictado de prueba', [await campo(), v.estadoAnadir])
-    await escribir('')
+    comprobar('lo dictado se añade a lo escrito y sale', await esperarSelector('.msg.usuario', 8000), await estadoLinea())
+    v.estadoAnadir = await textoDe('.msg.usuario .contenido-plano')
+    comprobar('con lo escrito delante', v.estadoAnadir === 'Hola, Texto dictado de prueba', v.estadoAnadir)
+    await esperarFin(15_000)
+    await esperar(400)
+    await nuevaConversacionHumo()
 
     // 10e. Esc cancela la grabación sin transcribir nada
     await pulsar('#microfono')
@@ -1420,27 +1429,7 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     )
     comprobar('y el panel sigue abierto', orbe.estaExpandido)
 
-    // 10f. Con «enviar al terminar de dictar», el mensaje sale solo
-    await pulsar('#voz-boton')
-    await esperarSelector('#voz-menu:not([hidden])', 2000)
-    await js(`document.querySelector('#voz-menu .memoria-opcion:last-of-type input').click()`)
-    await esperar(200)
-    await js(`document.body.click()`)
-    await nuevaConversacionHumo()
-    await pulsar('#microfono')
-    await esperarSelector('#microfono.grabando', 4000)
-    await esperar(2000) // ídem: grabación corta descartada como «No he oído nada»
-    await pulsar('#microfono')
-    comprobar('el mensaje dictado se envía solo', await esperarSelector('.msg.usuario', 8000), await estadoLinea())
-    v.enviado = await textoDe('.msg.usuario .contenido-plano')
-    comprobar('con el texto dictado', v.enviado === 'Texto dictado de prueba', v.enviado)
-    await esperarFin(15_000)
-    await esperar(400)
-    // Se vuelve a dejar apagado para el resto de la prueba.
-    await pulsar('#voz-boton')
-    await esperarSelector('#voz-menu:not([hidden])', 2000)
-    await js(`document.querySelector('#voz-menu .memoria-opcion:last-of-type input').click()`)
-    await js(`document.body.click()`)
+    // 10f (envío automático tras dictar) ya lo cubre 10c: ahora siempre es así.
 
     // 10g. Leer las respuestas: frase a frase, saltándose el código, y Esc la corta
     await nuevaConversacionHumo()
@@ -1452,6 +1441,9 @@ export async function ejecutarHumo(orbe: VentanaOrbe, real = false, extras?: Ext
     await pulsar('#voz-boton')
     await esperarSelector('#voz-menu:not([hidden])', 2000)
     await js(`document.querySelector('#voz-menu .memoria-opcion:first-of-type input').click()`)
+    await esperar(200)
+    // v1.29.0 lee por defecto solo las primeras frases («Decir solo lo importante»): aquí se quiere la respuesta entera.
+    await js(`(() => { const c = [...document.querySelectorAll('#voz-menu .memoria-opcion')].find((l) => /solo lo importante/.test(l.textContent))?.querySelector('input'); if (c?.checked) c.click() })()`)
     await esperar(200)
     comprobar('el botón de voz se marca como activo', await existe('#voz-boton.activo'))
     await js(`document.body.click()`)
