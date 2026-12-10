@@ -154,7 +154,8 @@ export class LectorVoz {
         tono: redondear(typeof c.tono === 'number' ? c.tono : 1, TONO_MIN, TONO_MAX, 1),
         motor: c.motor === 'neuronal' ? 'neuronal' : 'windows',
         resumen: c.resumen !== false,
-        llamada: c.llamada === true
+        // El modo llamada abre el micrófono solo: nunca se recupera de otro arranque, se enciende con su botón cada vez.
+        llamada: false
       }
     } catch {
       return { ...PREFS_POR_DEFECTO }
