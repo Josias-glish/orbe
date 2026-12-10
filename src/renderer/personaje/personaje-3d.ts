@@ -16,13 +16,19 @@ import {
   SRGBColorSpace,
   Vector3,
   WebGLRenderer,
-  AdditiveBlending
+  AdditiveBlending,
+  AnimationMixer,
+  LoopOnce,
+  type AnimationAction,
+  type AnimationClip,
+  type Euler
 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { EXPRESIONES, caraNumerica, type CaraNumerica, type Expresion, type IdExpresion } from '../../shared/expresiones'
-import type { CalibracionModelo, EstadoOrbe } from '../../shared/tipos'
+import type { CalibracionModelo, EjeHueso, EstadoOrbe } from '../../shared/tipos'
 import { suavizar } from '../orbe/estados'
+import { nivelVoz } from '../voz/nivel'
 import type { Avatar, Reaccion } from './avatar'
 import { Director } from './director'
 import { POSE_NEUTRA, poseGesto, type IdGesto, type Pose } from './gestos'
@@ -45,6 +51,18 @@ export const CALIBRACION_POR_DEFECTO: CalibracionModelo = {
   encuadre: { arriba: 0, abajo: 1 },
   giro: { y: 0, x: 0 },
   cuello: 0.36
+}
+
+/** Un hueso que se mueve desde su giro de reposo. */
+interface HuesoVivo {
+  hueso: Object3D
+  reposo: Euler
+}
+
+/** Suma `angulo` al giro del hueso sobre su eje local (con el signo del eje). */
+export function girarHueso(h: Object3D, eje: EjeHueso, angulo: number): void {
+  const k = eje.slice(-1) as 'x' | 'y' | 'z'
+  h.rotation[k] += eje.startsWith('-') ? -angulo : angulo
 }
 
 export interface RecursosModelo {
@@ -86,6 +104,26 @@ export class Personaje3D implements Avatar {
   private pose: Pose = POSE_NEUTRA
   /** Altura del modelo en unidades de la escena (para que los saltos midan lo mismo con cualquier modelo). */
   private altoModelo = 1
+  /** Modelos con esqueleto: los huesos que se mueven solos (ver `EsqueletoModelo`). */
+  private huesos: { cabeza?: HuesoVivo; mandibula?: HuesoVivo; dientes?: HuesoVivo; vaiven: HuesoVivo[] } = { vaiven: [] }
+  /** Cuánto asoman los dientes retráctiles (0 guardados, 1 fuera). */
+  private dientesFuera = 0
+  /** Apertura de la boca (0–1), suavizada desde el nivel de la voz. */
+  private boca = 0
+  /** Las animaciones del GLB (si la calibración las nombra): el reposo en bucle y la que suena ahora. */
+  private animacion: { mezcla: AnimationMixer; reposo: AnimationAction; emocion?: AnimationAction; actual: AnimationAction } | null = null
+  private modelo: Object3D | null = null
+  /** Dónde mira la cámara y cuánto abarca (media altura visible), ahora y hacia dónde va. */
+  private marco: {
+    centroY: number
+    frente: number
+    mitadBase: number
+    bordes: Object3D[]
+    x: number
+    mitad: number
+    objetivo: { x: number; mitad: number }
+    proxima: number
+  } | null = null
 
   private visible = true
   private idRaf = 0
@@ -132,7 +170,9 @@ export class Personaje3D implements Avatar {
       lentes: { ...CALIBRACION_POR_DEFECTO.lentes, ...recursos.calibracion?.lentes },
       encuadre: { ...CALIBRACION_POR_DEFECTO.encuadre, ...recursos.calibracion?.encuadre },
       giro: { ...CALIBRACION_POR_DEFECTO.giro, ...recursos.calibracion?.giro },
-      cuello: recursos.calibracion?.cuello ?? CALIBRACION_POR_DEFECTO.cuello
+      cuello: recursos.calibracion?.cuello ?? CALIBRACION_POR_DEFECTO.cuello,
+      ...(recursos.calibracion?.gafas === false ? { gafas: false } : {}),
+      ...(recursos.calibracion?.esqueleto ? { esqueleto: recursos.calibracion.esqueleto } : {})
     }
     const p = new Personaje3D(contenedor, calibracion)
     try {
@@ -168,6 +208,8 @@ export class Personaje3D implements Avatar {
       })
     })
 
+    // Con animaciones, se mide ya en la postura de reposo (no en la de modelado, que puede ser otra).
+    this.prepararAnimaciones(modelo, gltf.animations)
     // Centrar y escalar a 1 de alto, con la base en y = 0: así el encuadre y las gafas no dependen del modelo.
     const caja = new Box3().setFromObject(modelo)
     const tam = caja.getSize(new Vector3())
@@ -177,13 +219,58 @@ export class Personaje3D implements Avatar {
     const centro = caja.getCenter(new Vector3())
     modelo.position.sub(new Vector3(centro.x, caja.min.y, centro.z))
     this.pivote.add(modelo)
+    this.modelo = modelo
     this.pivote.updateMatrixWorld(true)
     caja.setFromObject(modelo)
 
-    this.colocarLentes(modelo, caja)
+    if (this.calibracion.gafas !== false) this.colocarLentes(modelo, caja)
+    this.buscarHuesos(modelo)
+    // Con hueso de cabeza, la cámara se centra en la cara (no en alas o cola, que descentran la silueta).
+    if (this.huesos.cabeza) {
+      modelo.position.x -= this.huesos.cabeza.hueso.getWorldPosition(new Vector3()).x
+      this.pivote.updateMatrixWorld(true)
+      caja.setFromObject(modelo)
+    }
     this.encuadrar(caja)
     this.ajustarTamano()
+    const saludo = this.calibracion.esqueleto?.animaciones?.saludo
+    const accionSaludo = saludo && this.animacion ? this.accion(gltf.animations, saludo) : undefined
+    if (accionSaludo) this.tocar(accionSaludo)
     this.iniciar()
+  }
+
+  /** Clips por nombre: el nombre exacto o lo que va tras «|» (Blender exporta «armadura|clip»). */
+  private accion(clips: AnimationClip[], nombre: string): AnimationAction | undefined {
+    const clip = clips.find((c) => c.name === nombre || c.name.endsWith(`|${nombre}`))
+    if (!clip || !this.animacion) return undefined
+    const a = this.animacion.mezcla.clipAction(clip)
+    a.setLoop(LoopOnce, 1)
+    a.clampWhenFinished = true
+    return a
+  }
+
+  private prepararAnimaciones(modelo: Object3D, clips: AnimationClip[]): void {
+    const nombres = this.calibracion.esqueleto?.animaciones
+    if (!nombres) return
+    const clip = clips.find((c) => c.name === nombres.reposo || c.name.endsWith(`|${nombres.reposo}`))
+    if (!clip) return
+    const mezcla = new AnimationMixer(modelo)
+    const reposo = mezcla.clipAction(clip).play()
+    this.animacion = { mezcla, reposo, actual: reposo }
+    const emocion = nombres.emocion ? this.accion(clips, nombres.emocion.clip) : undefined
+    if (emocion) this.animacion.emocion = emocion
+    // Al acabar una animación suelta se vuelve al reposo fundiendo, sin salto.
+    mezcla.addEventListener('finished', () => this.animacion && this.tocar(this.animacion.reposo))
+    mezcla.update(0)
+  }
+
+  /** Pasa a otra animación fundiendo la de ahora (las sueltas se reinician desde el principio). */
+  private tocar(a: AnimationAction): void {
+    const an = this.animacion
+    if (!an || an.actual === a) return
+    a.reset().fadeIn(0.4).play()
+    an.actual.fadeOut(0.4)
+    an.actual = a
   }
 
   /**
@@ -225,14 +312,100 @@ export class Personaje3D implements Avatar {
     }
   }
 
+  /** Los huesos de la calibración que existan en el modelo (uno que falte se ignora). */
+  private buscarHuesos(modelo: Object3D): void {
+    const e = this.calibracion.esqueleto
+    if (!e) return
+    const vivo = (nombre: string): HuesoVivo | undefined => {
+      const hueso = modelo.getObjectByName(nombre)
+      return hueso ? { hueso, reposo: hueso.rotation.clone() } : undefined
+    }
+    const cabeza = e.cabeza ? vivo(e.cabeza.hueso) : undefined
+    const mandibula = e.mandibula ? vivo(e.mandibula.hueso) : undefined
+    const dientes = e.dientes ? vivo(e.dientes.hueso) : undefined
+    this.huesos = {
+      ...(cabeza ? { cabeza } : {}),
+      ...(mandibula ? { mandibula } : {}),
+      ...(dientes ? { dientes } : {}),
+      vaiven: (e.vaiven?.huesos ?? []).map(vivo).filter((h): h is HuesoVivo => h !== undefined)
+    }
+  }
+
+  /** Cabeza hacia el cursor, boca al ritmo de la voz y la cola meciéndose. */
+  private moverHuesos(dt: number): void {
+    const e = this.calibracion.esqueleto
+    if (!e) return
+    const { cabeza, mandibula, vaiven } = this.huesos
+    // Cada hueso vuelve a su reposo, la animación del GLB (si hay) pone los suyos y lo nuestro se suma encima.
+    for (const h of [cabeza, mandibula, ...vaiven]) h?.hueso.rotation.copy(h.reposo)
+    this.animacion?.mezcla.update(dt)
+    if (cabeza && e.cabeza) {
+      girarHueso(cabeza.hueso, e.cabeza.lado, this.mirada.x * 0.45)
+      girarHueso(cabeza.hueso, e.cabeza.arriba, -this.mirada.y * 0.25)
+    }
+    if (mandibula && e.mandibula) {
+      this.boca = suavizar(this.boca, nivelVoz(this.t), dt, 0.05)
+      girarHueso(mandibula.hueso, e.mandibula.eje, e.mandibula.cerrada + (e.mandibula.abierta - e.mandibula.cerrada) * this.boca)
+    }
+    if (this.huesos.dientes && e.dientes) {
+      this.dientesFuera = suavizar(this.dientesFuera, e.dientes.con.includes(this.expresion) ? 1 : 0, dt, 0.08)
+      this.huesos.dientes.hueso.scale.setScalar(Math.max(0.001, this.dientesFuera))
+    }
+    vaiven.forEach((h, i) => {
+      if (e.vaiven) girarHueso(h.hueso, e.vaiven.eje, Math.sin(this.t * 1.4 - i * 0.6) * e.vaiven.amplitud)
+    })
+  }
+
   /** La cámara mira al busto entero, centrado, con un poco de margen para respirar y botar. */
   private encuadrar(caja: Box3): void {
     const { encuadre } = this.calibracion
     const alto = (caja.max.y - caja.min.y) * (encuadre.abajo - encuadre.arriba)
     const centroY = caja.max.y - (caja.max.y - caja.min.y) * ((encuadre.arriba + encuadre.abajo) / 2)
-    const distancia = (alto * 1.12) / (2 * Math.tan((this.camara.fov * Math.PI) / 360))
-    this.camara.position.set(0, centroY, caja.max.z + distancia)
-    this.camara.lookAt(0, centroY, 0)
+    const bordes: Object3D[] = []
+    const prefijos = encuadre.ancho ?? []
+    if (prefijos.length) {
+      this.modelo?.traverse((o) => prefijos.some((p) => o.name.startsWith(p)) && bordes.push(o))
+      if (this.huesos.cabeza) bordes.push(this.huesos.cabeza.hueso)
+    }
+    this.marco = { centroY, frente: caja.max.z, mitadBase: alto / 2, bordes, x: 0, mitad: 0, objetivo: { x: 0, mitad: 0 }, proxima: 0 }
+    this.marco.objetivo = this.medirMarco()
+    this.marco.x = this.marco.objetivo.x
+    this.marco.mitad = this.marco.objetivo.mitad
+    this.colocarCamara()
+  }
+
+  /**
+   * Hacia dónde mira la cámara (x) y cuánto abarca (media altura): lo del encuadre o, con `ancho`, lo justo para que
+   * quepan esos huesos y la cabeza, centrando entre los extremos.
+   */
+  private medirMarco(): { x: number; mitad: number } {
+    const m = this.marco
+    if (!m?.bordes.length) return { x: 0, mitad: m?.mitadBase ?? 0 }
+    const caja = new Box3()
+    for (const h of m.bordes) caja.expandByPoint(h.getWorldPosition(new Vector3()))
+    const mitad = Math.max(m.mitadBase, ((caja.max.x - caja.min.x) / 2) * 1.1, (caja.max.y - m.centroY) * 1.1)
+    return { x: (caja.min.x + caja.max.x) / 2, mitad }
+  }
+
+  private colocarCamara(): void {
+    const m = this.marco
+    if (!m) return
+    const distancia = (m.mitad * 1.12) / Math.tan((this.camara.fov * Math.PI) / 360)
+    this.camara.position.set(m.x, m.centroY, m.frente + distancia)
+    this.camara.lookAt(m.x, m.centroY, 0)
+  }
+
+  /** Con `encuadre.ancho`, mira cada cuarto de segundo dónde están esos huesos y acerca o aleja la cámara suavemente. */
+  private seguirSilueta(ahora: number, dt: number): void {
+    const m = this.marco
+    if (!m?.bordes.length) return
+    if (ahora > m.proxima) {
+      m.proxima = ahora + 250
+      m.objetivo = this.medirMarco()
+    }
+    m.x = suavizar(m.x, m.objetivo.x, dt, 0.35)
+    m.mitad = suavizar(m.mitad, m.objetivo.mitad, dt, 0.35)
+    this.colocarCamara()
   }
 
   private readonly observador = new ResizeObserver(() => this.ajustarTamano())
@@ -385,6 +558,8 @@ export class Personaje3D implements Avatar {
       this.expresion = id
       this.cambioForma = ahora
       this.contenedor.dataset['expresion'] = id
+      const emocion = this.animacion?.emocion
+      if (emocion && this.calibracion.esqueleto?.animaciones?.emocion?.con.includes(id)) this.tocar(emocion)
     }
     const objetivo = EXPRESIONES[id]
     if (objetivo !== this.formaVisible && ahora - this.cambioForma > 70) this.formaVisible = objetivo
@@ -426,9 +601,11 @@ export class Personaje3D implements Avatar {
     this.pose = g ? poseGesto(g.id, g.progreso) : POSE_NEUTRA
     const p = this.pose
     const alto = this.altoModelo
+    // Con hueso de cabeza, la cabeza hace casi todo el giro y el cuerpo apenas acompaña.
+    const cuerpo = this.huesos.cabeza ? 0.35 : 1
     this.pivote.rotation.set(
-      this.mirada.y * 0.18 + p.rotX,
-      this.mirada.x * 0.42 + p.rotY,
+      this.mirada.y * 0.18 * cuerpo + p.rotX,
+      this.mirada.x * 0.42 * cuerpo + p.rotY,
       (-(c.inclinacion + Math.sin(this.t * 0.9) * 1.2) * Math.PI) / 180 + p.rotZ
     )
     this.pivote.position.set(p.posX * alto, bote * 0.035 + p.posY * alto, 0)
@@ -438,6 +615,8 @@ export class Personaje3D implements Avatar {
     this.contraluz.color.copy(this.colorLuz)
     this.contraluz.intensity = 1.3 + this.pulsoEnergia * 1.2 + Math.sin(this.t * 2) * 0.1
 
+    this.moverHuesos(dt)
+    this.seguirSilueta(ahora, dt)
     this.dibujarLentes()
     this.dibujarAdornos()
   }

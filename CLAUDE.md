@@ -77,6 +77,20 @@ prueba de humo, «control de visibilidad», «Esc corta la voz», «voz de Windo
 Hecho: v1.4.x (barra lateral, tareas tipo dots, consumo, gestos), v1.5.0 (Atlas), v1.5.1 (arreglo de Configuración),
 v1.6.0 (**Etapa 0, Seguridad**: cofre cifrado, `reglas.json`, Ajustes → Conectores, tachado de secretos en Actividad).
 
+v1.29.0 (rama `claude/chimuelo-voz`): un modelo propio con esqueleto se anima desde su calibración
+(`diseno-propio.json` → `gafas: false`, `esqueleto: { cabeza, mandibula, vaiven }`; nombres de hueso como los deja three.js,
+sin puntos); la mandíbula sigue `nivelVoz()` (`renderer/voz/nivel.ts`). Voz Sol (buildsol.ai) en `ServicioSintesis`
+(`esSol`), preajuste en Ajustes. Lector: «solo lo importante» (`resumen`, 2 frases, por defecto sí) y modo llamada
+(`llamada`: `Dictado.escuchar()` corta tras 1,2 s de silencio y `PanelChat.seguirLlamada()` vuelve a escuchar). El GLB del
+usuario vive solo en `%APPDATA%\orbe\personaje\`, nunca en el repo. `esqueleto.animaciones` reproduce los clips del GLB
+(`reposo` en bucle, `emocion` al pasar a ciertas expresiones, `saludo` al aparecer) con `AnimationMixer`; cabeza y boca se
+suman encima. Con hueso de cabeza el modelo se centra en la cara; `encuadre.ancho` (prefijos de hueso, p. ej. `wingspine`)
+aleja la cámara para que quepan las alas. Instalado ahora: un wyvern libre de Sketchfab (texturas PNG 4K originales, 45 MB:
+por eso el límite del diseño pasó de 40 a 64 MB; el balanceo del cuello del reposo, reducido al 30 %; versiones más
+ligeras en `Downloads\wyvern-opciones\`); Nox quedó en `personaje\respaldo-nox\`. Ojo: Blender importa mal este
+GLB (patas estiradas como un palo); three.js lo pinta bien, así que se edita con `@gltf-transform`, no con Blender.
+`nombre` de la calibración da el texto de la opción de Ajustes («Personaje 3D (el dragón)»).
+
 v1.7.0 (**Etapa 1, Gmail**: OAuth de escritorio, `gmail_buscar`, `gmail_leer`, `gmail_borrador`, botón Conectar).
 
 Cómo se añade un conector (molde de las Etapas 0 y 1): el cliente del servicio va en `src/main/conectores/<servicio>/` y

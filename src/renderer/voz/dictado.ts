@@ -14,6 +14,11 @@ export interface CallbacksDictado {
 export const MAX_SEGUNDOS = 60
 /** Menos que esto es un clic sin hablar: no merece la pena transcribirlo. */
 const MIN_BYTES = 1000
+/** Manos libres: tras hablar, este silencio cierra la frase; sin hablar nada en `ESPERA_MAX_MS`, se deja de escuchar. */
+const SILENCIO_MS = 1200
+const ESPERA_MAX_MS = 8000
+/** Nivel RMS (0–1) a partir del cual cuenta como voz. ponytail: umbral fijo; calibrar con el ruido de fondo si falla. */
+const UMBRAL_VOZ = 0.02
 
 export function mensajeDeMicrofono(error: unknown): string {
   const nombre = error instanceof DOMException ? error.name : ''
@@ -47,8 +52,36 @@ export class Dictado {
   private reloj = 0
   private inicio = 0
   private descartar = false
+  /** Manos libres (modo llamada): se corta solo al callarse. */
+  private manosLibres = false
+  private medidor: { ctx: AudioContext; analizador: AnalyserNode; datos: Float32Array<ArrayBuffer> } | null = null
+  private ultimaVoz = 0
+  private huboVoz = false
 
   constructor(private readonly cb: CallbacksDictado) {}
+
+  /** Modo llamada: empieza a escuchar y termina solo cuando el usuario se calla (o se cancela si no dice nada). */
+  async escuchar(): Promise<void> {
+    if (this.estado !== 'reposo') return
+    this.manosLibres = true
+    await this.iniciar()
+  }
+
+  /** Mira el micrófono: corta tras un silencio después de hablar, o descarta si nadie habla. */
+  private vigilarSilencio(): void {
+    const m = this.medidor
+    if (!m) return
+    m.analizador.getFloatTimeDomainData(m.datos)
+    let suma = 0
+    for (const v of m.datos) suma += v * v
+    const ahora = Date.now()
+    if (Math.sqrt(suma / m.datos.length) > UMBRAL_VOZ) {
+      this.huboVoz = true
+      this.ultimaVoz = ahora
+    }
+    if (this.huboVoz && ahora - this.ultimaVoz > SILENCIO_MS) this.terminar()
+    else if (!this.huboVoz && ahora - this.inicio > ESPERA_MAX_MS) this.cancelar()
+  }
 
   get activo(): boolean {
     return this.estado !== 'reposo'
@@ -72,6 +105,9 @@ export class Dictado {
   private soltarMicrofono(): void {
     this.flujo?.getTracks().forEach((t) => t.stop())
     this.flujo = null
+    void this.medidor?.ctx.close().catch(() => undefined)
+    this.medidor = null
+    this.manosLibres = false
   }
 
   private aReposo(error?: string): void {
@@ -128,6 +164,19 @@ export class Dictado {
     // Si el micrófono desaparece a media grabación (auriculares que se desconectan), se cierra con lo que haya.
     for (const pista of this.flujo.getTracks()) pista.onended = () => this.terminar()
 
+    if (this.manosLibres && typeof AudioContext !== 'undefined') {
+      try {
+        const ctx = new AudioContext()
+        const analizador = ctx.createAnalyser()
+        analizador.fftSize = 1024
+        ctx.createMediaStreamSource(this.flujo).connect(analizador)
+        this.medidor = { ctx, analizador, datos: new Float32Array(analizador.fftSize) }
+      } catch {
+        this.medidor = null // sin medidor, el modo llamada se comporta como el dictado normal
+      }
+    }
+    this.huboVoz = false
+
     this.estado = 'grabando'
     this.inicio = Date.now()
     this.cb.alEstado('grabando', 0)
@@ -135,7 +184,8 @@ export class Dictado {
       const segundos = Math.floor((Date.now() - this.inicio) / 1000)
       this.cb.alEstado('grabando', segundos)
       if (segundos >= MAX_SEGUNDOS) this.terminar()
-    }, 250)
+      else this.vigilarSilencio()
+    }, 100)
   }
 
   /** Deja de grabar y manda el audio a transcribir. */

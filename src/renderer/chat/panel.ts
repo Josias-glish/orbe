@@ -192,6 +192,15 @@ export class PanelChat {
       alTexto: (texto) => this.alTextoDictado(texto),
       alError: (mensaje) => this.mostrarEstadoTemporal(mensaje)
     })
+    // Modo llamada: al callarse Orbe (o al activar la llamada) se vuelve a escuchar.
+    let hablaba = false
+    let enLlamada = this.lector.obtenerPrefs().llamada
+    this.lector.alCambiar(() => {
+      const llamada = this.lector.obtenerPrefs().llamada
+      if ((hablaba && !this.lector.hablando) || (llamada && !enLlamada)) this.seguirLlamada()
+      hablaba = this.lector.hablando
+      enLlamada = llamada
+    })
     this.confirmacion = new ConfirmacionCaptura(porId('confirmacion'))
     this.confirmacionAccion = new ConfirmacionAccion(porId('confirmacion'), this.confirmacion)
     this.botonDetenerAccion = porId('detener-accion')
@@ -953,7 +962,14 @@ export class PanelChat {
   private alTextoDictado(texto: string): void {
     this.entrada.insertar(texto)
     this.entrada.enfocar()
-    if (this.lector.obtenerPrefs().autoenviar && !this.turno) this.entrada.enviar()
+    const prefs = this.lector.obtenerPrefs()
+    if ((prefs.autoenviar || prefs.llamada) && !this.turno) this.entrada.enviar()
+  }
+
+  /** Modo llamada: cuando Orbe ha terminado de responder y de hablar, vuelve a escuchar. */
+  private seguirLlamada(): void {
+    const prefs = this.lector.obtenerPrefs()
+    if (prefs.llamada && prefs.activa && !this.turno && !this.lector.hablando && !this.dictado.activo) void this.dictado.escuchar()
   }
 
   /** Empieza de cero o, con `abierta`, enseña una conversación reabierta del historial (el proceso principal ya la cargó). */
@@ -1052,6 +1068,7 @@ export class PanelChat {
         }
         this.lector.terminar()
         this.turno = null
+        this.seguirLlamada()
         this.programarReposo()
         this.actualizarBoton()
         this.entrada.enfocar()

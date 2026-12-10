@@ -454,11 +454,40 @@ export type Apariencia = '3d' | 'personaje' | 'orbe' | 'rive'
  * el centro, y desde arriba, en fracciones del ancho y del alto), qué parte se encuadra y si hay que girarlo.
  */
 export interface CalibracionModelo {
+  /** Cómo se llama el personaje en Ajustes («Personaje 3D (el dragón)»). */
+  nombre?: string
   lentes: { x: number; y: number; ancho: number; alto: number }
-  encuadre: { arriba: number; abajo: number }
+  /**
+   * `ancho`: prefijos de huesos (p. ej. las puntas de las alas) que deben caber siempre; la cámara se aleja lo justo
+   * cuando se salen por los lados o por arriba y vuelve a acercarse.
+   */
+  encuadre: { arriba: number; abajo: number; ancho?: string[] }
   giro: { y: number; x: number }
   /** Altura del cuello (fracción desde abajo): por debajo es ropa, por encima pelo. */
   cuello?: number
+  /** false: el modelo no lleva gafas y no se dibujan los ojos de luz (los ojos son los del propio modelo). */
+  gafas?: boolean
+  /** Modelo con esqueleto: los huesos que se mueven (nombre tal como lo deja three.js, sin puntos). */
+  esqueleto?: EsqueletoModelo
+}
+
+/** Un eje de giro local del hueso, con signo: '-z' gira al revés que 'z'. */
+export type EjeHueso = 'x' | 'y' | 'z' | '-x' | '-y' | '-z'
+
+export interface EsqueletoModelo {
+  /** La cabeza mira hacia el cursor: `lado` gira a izquierda/derecha y `arriba` cabecea. */
+  cabeza?: { hueso: string; lado: EjeHueso; arriba: EjeHueso }
+  /** La mandíbula se abre al hablar: ángulo sobre `eje` con la boca cerrada y abierta del todo. */
+  mandibula?: { hueso: string; eje: EjeHueso; cerrada: number; abierta: number }
+  /** Huesos que se mecen poco a poco (una cola, unas orejas), del primero al último. */
+  vaiven?: { huesos: string[]; eje: EjeHueso; amplitud: number }
+  /** Dientes retráctiles: el hueso se encoge (dientes guardados) salvo con estas expresiones, que los saca. */
+  dientes?: { hueso: string; con: string[] }
+  /**
+   * Animaciones que trae el GLB (por nombre de clip): `reposo` en bucle; `emocion` una vez al pasar a una de esas
+   * expresiones; `saludo` una vez al aparecer. La cabeza y la boca se suman encima.
+   */
+  animaciones?: { reposo: string; emocion?: { clip: string; con: string[] }; saludo?: string }
 }
 
 /** Lo que necesita la interfaz para montar la figura. Con Rive, el archivo y el motor llegan del proceso principal. */
@@ -825,7 +854,7 @@ export interface ApiOrbe {
   // fin v2:chrome
   // v2:interfaz
   /** ¿Hay un diseño 3D propio en uso (en vez del conejo)? */
-  disenoEstado(): Promise<{ propio: boolean }>
+  disenoEstado(): Promise<{ propio: boolean; nombre?: string }>
   /** Abre el diálogo (.glb/.gltf), valida el archivo y lo copia a la carpeta de datos. null si se cancela. */
   disenoCargar(): Promise<ResultadoDiseno3d | null>
   /** Borra el diseño propio: vuelve el conejo. */

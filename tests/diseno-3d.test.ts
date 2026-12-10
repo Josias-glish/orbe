@@ -19,11 +19,11 @@ describe('«Cargar tu diseño 3D» valida el archivo (C14)', () => {
     expect(motivoDisenoNoValido('x.gltf', gltf({ asset: { version: '2.0' }, buffers: [{ uri: 'data:application/octet-stream;base64,AAAA' }] }))).toBeNull()
   })
 
-  it('rechaza otra extensión, un .glb falso o de otra versión, y lo que pasa de 40 MB', () => {
+  it('rechaza otra extensión, un .glb falso o de otra versión, y lo que pasa de 64 MB', () => {
     expect(motivoDisenoNoValido('modelo.fbx', glb())).toMatch(/\.glb o \.gltf/)
     expect(motivoDisenoNoValido('modelo.glb', new Uint8Array(Buffer.from('esto no es un modelo 3d, solo texto')))).toMatch(/no es un \.glb/i)
     expect(motivoDisenoNoValido('modelo.glb', glb(1))).toMatch(/glTF 2\.0/)
-    expect(motivoDisenoNoValido('modelo.glb', new Uint8Array(40 * 1024 * 1024 + 1))).toMatch(/40 MB/)
+    expect(motivoDisenoNoValido('modelo.glb', new Uint8Array(64 * 1024 * 1024 + 1))).toMatch(/64 MB/)
   })
 
   it('rechaza un .gltf ilegible o que depende de archivos aparte', () => {
