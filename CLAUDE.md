@@ -97,7 +97,7 @@ cargado y el conejo son dos opciones de «Figura»; elegir el conejo ya no borra
 `encuadre.ancho` se mide en cada cuadro y se aleja al instante (las alas ya no se salen); sin la manita 👋 del saludo; insignia de
 avisos y píldora «Trabajando…/Detener» rediseñadas. En desarrollo, Vite no vigila el `.env` (`envDir` del renderer): Ajustes lo
 reescribe al reiniciar y antes la ventana relanzada quedaba en blanco.
-Varios diseños 3D: cada .glb/.gltf de `<userData>/personaje/` es una opción de «Figura» (id = nombre del archivo);
+v1.30.0: varios diseños 3D: cada .glb/.gltf de `<userData>/personaje/` es una opción de «Figura» (id = nombre del archivo);
 `elegido.txt` dice cuál se ve (`disenoElegir`, al momento si ya hay un diseño en pantalla). «Cargar tu diseño 3D» suma uno
 nuevo (nunca pisa) y copia el .json de al lado. Bajo «Figura» sale el crédito: `credito` del .json o `asset.extras` del GLB
 (Sketchfab), con enlace al original. `auto-esqueleto.ts` deduce clips (reposo/tarea/emoción/saludo) por nombre cuando el
