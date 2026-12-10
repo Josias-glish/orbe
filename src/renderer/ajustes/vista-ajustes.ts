@@ -1,6 +1,6 @@
 import { esIdIdentidad, perfilDe, type ConfigIdentidad } from '../../shared/identidad'
 import { DISENOS } from '../../shared/disenos'
-import type { Apariencia, ClaveNueva, ConfigVista, InfoChat, PeticionConfig } from '../../shared/tipos'
+import { TAMANOS_ORBE, type Apariencia, type ClaveNueva, type ConfigVista, type InfoChat, type PeticionConfig } from '../../shared/tipos'
 import { SECRETOS, type DefinicionSecreto, type EstadoCofre, type ResultadoCofre } from '../../shared/cofre'
 // v2:conectores — la sección Conectores vive en conectores-ui.ts
 import { SeccionConectores } from './conectores-ui'
@@ -79,6 +79,7 @@ interface Borrador {
   dictado: { url: string; modelo: string; idioma: string; clave: ClaveNueva }
   voz: { url: string; modelo: string; voz: string; clave: ClaveNueva }
   apariencia: Apariencia
+  tamano: number
   riveArchivo: string
   eventos: boolean
   identidad: ConfigIdentidad
@@ -155,6 +156,7 @@ export class VistaAjustes {
         dictado: { url: v.dictado.url, modelo: v.dictado.modelo, idioma: v.dictado.idioma, clave: undefined },
         voz: { url: v.voz.url, modelo: v.voz.modelo, voz: v.voz.voz, clave: undefined },
         apariencia: v.apariencia,
+        tamano: v.tamano,
         riveArchivo: v.riveArchivo,
         eventos: v.eventos,
         identidad: { ...v.identidad }
@@ -484,7 +486,16 @@ export class VistaAjustes {
       },
       'Figura de la esquina'
     )
-    const secPersonaje: (HTMLElement | null)[] = [this.campo('Figura', apariencia), ...this.campoDiseno3d(b)]
+    const tamano = this.selector(
+      TAMANOS_ORBE.map((t) => ({ id: String(t.lado), nombre: `${t.nombre} (${t.lado} px)` })),
+      String(b.tamano),
+      (nuevo) => {
+        b.tamano = Number(nuevo)
+        this.pintar()
+      },
+      'Tamaño del personaje'
+    )
+    const secPersonaje: (HTMLElement | null)[] = [this.campo('Figura', apariencia), this.campo('Tamaño', tamano), ...this.campoDiseno3d(b)]
     if (b.apariencia === 'rive') {
       const fila = el('div', 'ajuste-clave')
       const ruta = this.texto(b.riveArchivo, (x) => (b.riveArchivo = x), 'C:\\ruta\\personaje.riv', 'Archivo .riv')
@@ -721,6 +732,7 @@ export class VistaAjustes {
       dictado: { ...b.dictado },
       voz: { ...b.voz },
       apariencia: b.apariencia,
+      tamano: b.tamano,
       riveArchivo: b.riveArchivo,
       eventos: b.eventos,
       identidad: { ...b.identidad }

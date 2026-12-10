@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, isAbsolute, win32 } from 'node:path'
 import { DISENOS } from '../shared/disenos'
 import { esIdIdentidad } from '../shared/identidad'
-import { CANALES, type ConfigVista, type PeticionConfig, type ResultadoConfig } from '../shared/tipos'
+import { CANALES, TAMANOS_ORBE, type ConfigVista, type PeticionConfig, type ResultadoConfig } from '../shared/tipos'
 import type { Config } from './entorno'
 
 /** Lo único que la pantalla de configuración puede cambiar en el .env. */
@@ -22,6 +22,7 @@ export const CLAVES_EDITABLES = [
   'ORBE_TTS_MODELO',
   'ORBE_TTS_VOZ',
   'ORBE_APARIENCIA',
+  'ORBE_TAMANO',
   'ORBE_DISENO',
   'ORBE_RIVE_ARCHIVO',
   'ORBE_EVENTOS',
@@ -153,6 +154,11 @@ export function validarPeticion(p: unknown): { ok: true; cambios: Cambios } | { 
     if (apariencia !== '3d' && apariencia !== 'personaje' && apariencia !== 'orbe' && apariencia !== 'rive') return { ok: false, error: 'La apariencia no es válida.' }
     cambios['ORBE_APARIENCIA'] = apariencia
   }
+  const tamano = o['tamano']
+  if (tamano !== undefined) {
+    if (!TAMANOS_ORBE.some((t) => t.lado === tamano)) return { ok: false, error: 'El tamaño del personaje no es válido.' }
+    cambios['ORBE_TAMANO'] = String(tamano)
+  }
   const diseno = o['diseno']
   if (diseno !== undefined) {
     if (typeof diseno !== 'string' || !DISENOS.some((d) => d.id === diseno)) return { ok: false, error: 'El diseño del personaje no existe.' }
@@ -200,6 +206,7 @@ export function vistaConfig(config: Config, valores: Record<string, string>): Co
     dictado: { url: v('ORBE_STT_URL'), modelo: v('ORBE_STT_MODELO'), idioma: v('ORBE_STT_IDIOMA'), tieneClave: Boolean(v('ORBE_STT_KEY')) },
     voz: { url: v('ORBE_TTS_URL'), modelo: v('ORBE_TTS_MODELO'), voz: v('ORBE_TTS_VOZ'), tieneClave: Boolean(v('ORBE_TTS_KEY')) },
     apariencia: config.apariencia,
+    tamano: config.tamano,
     diseno: config.diseno,
     riveArchivo: v('ORBE_RIVE_ARCHIVO'),
     eventos: config.eventos.activo,

@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { CANALES, type EstadoVentana } from '../shared/tipos'
 import { guardarAjustes, leerAjustes } from './ajustes'
 import {
+  LADO_ORBE,
   TAM_BOCADILLO,
   alinearAPixel,
   TAM_COLAPSADO,
@@ -127,6 +128,10 @@ export class VentanaOrbe {
       recargar(3000)
     })
 
+    // La caja del personaje mide lo que diga Ajustes (la hoja de estilos trae 150 px).
+    this.ventana.webContents.on('dom-ready', () => {
+      void this.ventana.webContents.insertCSS(`:root { --caja-orbe: ${LADO_ORBE}px; }`).catch(() => undefined)
+    })
     this.registrarIpc()
     this.cargar()
   }

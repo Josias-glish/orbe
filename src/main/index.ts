@@ -89,6 +89,7 @@ import { OcrDemo } from './pantalla/ocr-demo'
 import { cargarImagenElectron, crearDepsOcrReales } from './pantalla/ocr-electron'
 import { ServicioFormula } from './pantalla/formula'
 import { VentanaOrbe } from './ventana'
+import { fijarLadoOrbe } from './geometria'
 import { registrarVision } from './vision/ipc'
 import { capturarVentana } from './vision/ojos'
 import { mostrarBocadillo, registrarCompanero } from './companero/ipc'
@@ -175,6 +176,7 @@ app.whenReady().then(async () => {
   const config = resolverConfig(lectura.valores)
   for (const aviso of config.avisos) console.warn('[orbe]', aviso)
 
+  fijarLadoOrbe(config.tamano)
   const urlDev = process.env['ELECTRON_RENDERER_URL'] ?? null
   ventanaOrbe = new VentanaOrbe(urlDev, join(__dirname, '../renderer/index.html'))
   const orbe = ventanaOrbe

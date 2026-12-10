@@ -7,18 +7,30 @@ export interface Rect {
   height: number
 }
 
-export const TAM_COLAPSADO = { width: 150, height: 150 }
+/** Lado de la caja del personaje (Ajustes → Tamaño del personaje). Se fija al arrancar con `fijarLadoOrbe`. */
+export let LADO_ORBE = 150
+export let TAM_COLAPSADO = { width: 150, height: 150 }
 /**
  * Panel de 380×520 más la caja del personaje (150). Se solapan 16 px, que es margen transparente,
  * así que entre el panel y el personaje queda un hueco visible de unos 8 px.
  */
-export const TAM_EXPANDIDO = { width: 380, height: 654 }
+export let TAM_EXPANDIDO = { width: 380, height: 654 }
 export const MARGEN_ESQUINA = 16
 /** Ventana con el bocadillo del Compañero: el personaje en su esquina y el globo encima o debajo. */
-export const TAM_BOCADILLO = { width: 320, height: 300 }
+export let TAM_BOCADILLO = { width: 320, height: 300 }
 
 /** Lo que la ventana expandida mide de más que el panel: la parte del personaje (654 - 520). */
-export const ALTO_EXTRA_ORBE = 134
+export let ALTO_EXTRA_ORBE = 134
+
+/** Todo lo que depende del tamaño del personaje crece lo mismo que él (antes de crear la ventana). */
+export function fijarLadoOrbe(lado: number): void {
+  const d = lado - 150
+  LADO_ORBE = lado
+  TAM_COLAPSADO = { width: lado, height: lado }
+  TAM_EXPANDIDO = { width: Math.max(380, lado), height: 654 + d }
+  TAM_BOCADILLO = { width: Math.max(320, lado), height: 300 + d }
+  ALTO_EXTRA_ORBE = 134 + d
+}
 export const TAM_PANEL_POR_DEFECTO = { ancho: 380, alto: 520 }
 export const TAM_PANEL_MIN = { ancho: 340, alto: 380 }
 export const TAM_PANEL_MAX = { ancho: 800, alto: 1000 }

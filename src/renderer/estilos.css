@@ -110,9 +110,9 @@ input {
 /* ---- Panel de chat ---- */
 .panel {
   position: absolute;
-  /* El panel ocupa la ventana menos la parte del personaje (134 px): así sigue el tamaño que elija el usuario. */
+  /* El panel ocupa la ventana menos la parte del personaje (su caja menos 16 px de margen que se solapa). */
   width: 100%;
-  height: calc(100% - 134px);
+  height: calc(100% - var(--caja-orbe) + 16px);
   display: flex;
   flex-direction: column;
   background: var(--panel-fondo);

@@ -649,6 +649,14 @@ export interface EstadoActividad {
   eventos: EventoActividad[]
 }
 
+/** Tamaños del personaje de la esquina (lado de su caja, en px lógicos). El panel no baja de 340 de ancho. */
+export const TAMANOS_ORBE = [
+  { lado: 150, nombre: 'Pequeño' },
+  { lado: 220, nombre: 'Mediano' },
+  { lado: 300, nombre: 'Grande' },
+  { lado: 340, nombre: 'Enorme' }
+] as const
+
 export interface ConfigVista {
   proveedor: 'cli' | 'api' | 'openai'
   modelo: string
@@ -658,6 +666,8 @@ export interface ConfigVista {
   dictado: { url: string; modelo: string; idioma: string; tieneClave: boolean }
   voz: { url: string; modelo: string; voz: string; tieneClave: boolean }
   apariencia: Apariencia
+  /** Lado del personaje de la esquina (ver TAMANOS_ORBE). */
+  tamano: number
   diseno: string
   riveArchivo: string
   eventos: boolean
@@ -677,6 +687,7 @@ export interface PeticionConfig {
   voz: { url: string; modelo: string; voz: string; clave: ClaveNueva }
   /** Opcionales: si no vienen, no se tocan. */
   apariencia?: Apariencia
+  tamano?: number
   diseno?: string
   riveArchivo?: string
   eventos?: boolean
