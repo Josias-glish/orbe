@@ -1,15 +1,40 @@
 {
   "nombre": "Drogon",
   "gafas": false,
-  "encuadre": { "arriba": -0.15, "abajo": 0.8, "ancho": ["ala_dedo"] },
+  "encuadre": {
+    "arriba": -0.15,
+    "abajo": 0.8,
+    "ancho": [
+      "ala_dedo"
+    ]
+  },
   "esqueleto": {
-    "cabeza": { "hueso": "cabeza", "lado": "y", "arriba": "x" },
+    "cabeza": {
+      "hueso": "cabeza",
+      "lado": "y",
+      "arriba": "x"
+    },
     "animaciones": {
       "reposo": "idle",
       "tarea": "flying",
-      "emocion": { "clip": "flaping", "con": ["risa", "emocionado", "orgulloso"] },
+      "emocion": {
+        "clip": "flaping",
+        "con": [
+          "risa",
+          "emocionado",
+          "orgulloso"
+        ]
+      },
       "saludo": "take off",
-      "variedad": ["walk"]
+      "variedad": [
+        "walk"
+      ]
     }
+  },
+  "credito": {
+    "autor": "eon",
+    "licencia": "CC BY 4.0",
+    "fuente": "https://sketchfab.com/3d-models/drogon-game-of-thrones-97eb2b4fc00c47aab30566adc777faa1",
+    "titulo": "Drogon Game of Thrones"
   }
 }
