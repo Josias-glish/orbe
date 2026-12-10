@@ -147,6 +147,7 @@ const api: ApiOrbe = {
   disenoEstado: () => ipcRenderer.invoke(CANALES.disenoEstado),
   disenoCargar: () => ipcRenderer.invoke(CANALES.disenoCargar),
   disenoQuitar: () => ipcRenderer.invoke(CANALES.disenoQuitar),
+  disenoElegir: (id) => ipcRenderer.invoke(CANALES.disenoElegir, id),
   alModo: (cb) => suscribir<AvisoModo>(CANAL_MODO_TURNO, cb)
 }
 

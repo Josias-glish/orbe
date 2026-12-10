@@ -118,7 +118,8 @@ export const CANALES = {
   // v2:interfaz — «Cargar tu diseño 3D» (Ajustes → Personaje): estado, elegir y copiar, y volver al conejo.
   disenoEstado: 'personaje:diseno-estado',
   disenoCargar: 'personaje:diseno-cargar',
-  disenoQuitar: 'personaje:diseno-quitar'
+  disenoQuitar: 'personaje:diseno-quitar',
+  disenoElegir: 'personaje:diseno-elegir'
 } as const
 
 /** Versión nueva de Orbe: nada, bajando, lista para instalar, o solo aviso (portable o sin huella en GitHub). */
@@ -484,10 +485,12 @@ export interface EsqueletoModelo {
   /** Dientes retráctiles: el hueso se encoge (dientes guardados) salvo con estas expresiones, que los saca. */
   dientes?: { hueso: string; con: string[] }
   /**
-   * Animaciones que trae el GLB (por nombre de clip): `reposo` en bucle; `emocion` una vez al pasar a una de esas
-   * expresiones; `saludo` una vez al aparecer. La cabeza y la boca se suman encima.
+   * Animaciones que trae el GLB (por nombre de clip): `reposo` en bucle; `tarea` en bucle mientras Orbe trabaja
+   * (volar); `emocion` una vez al pasar a una de esas expresiones; `saludo` una vez al aparecer; `variedad`, sueltas
+   * que se cuelan de vez en cuando en el reposo. La cabeza y la boca se suman encima. Lo que falte se deduce de los
+   * nombres de los clips (ver `completarEsqueleto`).
    */
-  animaciones?: { reposo: string; emocion?: { clip: string; con: string[] }; saludo?: string }
+  animaciones?: { reposo: string; tarea?: string; emocion?: { clip: string; con: string[] }; saludo?: string; variedad?: string[] }
 }
 
 /** Lo que necesita la interfaz para montar la figura. Con Rive, el archivo y el motor llegan del proceso principal. */
@@ -511,6 +514,21 @@ export interface RecursosPersonaje {
 
 /** v2:interfaz — resultado de «Cargar tu diseño 3D» (null en la API si se cancela el diálogo). */
 export type ResultadoDiseno3d = { ok: true } | { ok: false; error: string }
+
+/** Quién hizo un diseño 3D y con qué licencia (del .json de calibración o de asset.extras del GLB). */
+export interface CreditoDiseno {
+  autor?: string
+  licencia?: string
+  fuente?: string
+  titulo?: string
+}
+
+/** Un diseño 3D guardado en <datos>/personaje (id = nombre del archivo sin extensión). */
+export interface Diseno3d {
+  id: string
+  nombre: string
+  credito?: CreditoDiseno
+}
 
 // ---------------------------------------------------------------------------------------------
 // Actividad (conectores): lo que hacen otras herramientas, para verlo en el personaje
@@ -668,6 +686,8 @@ export interface ConfigVista {
   apariencia: Apariencia
   /** Lado del personaje de la esquina (ver TAMANOS_ORBE). */
   tamano: number
+  /** Con la figura 3D: tu diseño cargado (true) o el conejo (false). */
+  modeloPropio: boolean
   diseno: string
   riveArchivo: string
   eventos: boolean
@@ -688,6 +708,7 @@ export interface PeticionConfig {
   /** Opcionales: si no vienen, no se tocan. */
   apariencia?: Apariencia
   tamano?: number
+  modeloPropio?: boolean
   diseno?: string
   riveArchivo?: string
   eventos?: boolean
@@ -864,12 +885,14 @@ export interface ApiOrbe {
   alPreguntaChrome(cb: (texto: string) => void): () => void
   // fin v2:chrome
   // v2:interfaz
-  /** ¿Hay un diseño 3D propio en uso (en vez del conejo)? */
-  disenoEstado(): Promise<{ propio: boolean; nombre?: string }>
+  /** Los diseños 3D guardados y cuál se ve. */
+  disenoEstado(): Promise<{ disenos: Diseno3d[]; elegido: string | null }>
   /** Abre el diálogo (.glb/.gltf), valida el archivo y lo copia a la carpeta de datos. null si se cancela. */
   disenoCargar(): Promise<ResultadoDiseno3d | null>
-  /** Borra el diseño propio: vuelve el conejo. */
+  /** Borra el diseño elegido. */
   disenoQuitar(): Promise<void>
+  /** Elige cuál de los diseños 3D guardados se ve. */
+  disenoElegir(id: string): Promise<boolean>
   /** El modo que eligió el router para la respuesta en curso (lo manda el proceso principal antes de cada respuesta). */
   alModo(cb: (aviso: AvisoModo) => void): () => void
 }

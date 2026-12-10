@@ -68,31 +68,77 @@ input {
   pointer-events: none;
 }
 
-/* El «Detener» sobre el orbe: pequeño, en la esquina de la caja que mira al centro de la pantalla. */
+/* Mientras el agente trabaja: una píldora abajo, al centro, con un aro que gira. Al pasar el ratón dice «Detener». */
 .detener-orbe {
   position: absolute;
-  top: 6px;
-  left: 6px;
-  width: 24px;
+  bottom: 8px;
+  left: 50%;
+  z-index: 3;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 24px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border-radius: 50%;
-  border: 1px solid rgba(251, 191, 36, 0.7);
-  background: rgba(20, 18, 40, 0.85);
-  color: #fbbf24;
+  padding: 0 10px 0 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  background: rgba(12, 14, 32, 0.78);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35), 0 0 16px rgba(56, 189, 248, 0.18);
+  color: #e0f2fe;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
+  animation: insignia-aparece 260ms ease-out;
+  transition: background 150ms, border-color 150ms, color 150ms;
 }
 .detener-orbe[hidden] {
   display: none;
 }
-.detener-orbe:hover {
-  background: rgba(251, 191, 36, 0.25);
+.detener-orbe-aro {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(56, 189, 248, 0.25);
+  border-top-color: #38bdf8;
+  animation: girar-aro 0.9s linear infinite;
+}
+.detener-orbe-icono,
+.detener-orbe-parar {
+  display: none;
+}
+.detener-orbe:hover,
+.detener-orbe:focus-visible {
+  border-color: rgba(251, 191, 36, 0.7);
+  background: rgba(60, 40, 10, 0.85);
+  color: #fde68a;
+}
+.detener-orbe:hover .detener-orbe-aro,
+.detener-orbe:hover .detener-orbe-texto,
+.detener-orbe:focus-visible .detener-orbe-aro,
+.detener-orbe:focus-visible .detener-orbe-texto {
+  display: none;
+}
+.detener-orbe:hover .detener-orbe-icono,
+.detener-orbe:hover .detener-orbe-parar,
+.detener-orbe:focus-visible .detener-orbe-icono,
+.detener-orbe:focus-visible .detener-orbe-parar {
+  display: inline;
 }
 .detener-orbe:focus-visible {
   outline: 2px solid var(--cian);
   outline-offset: 2px;
+}
+@keyframes girar-aro {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .detener-orbe-aro {
+    animation: none;
+  }
 }
 .ancla-derecha .orbe-caja {
   right: 0;
@@ -736,6 +782,9 @@ input {
     color 120ms,
     border-color 120ms,
     background 120ms;
+}
+.boton-leer[hidden] {
+  display: none;
 }
 .boton-leer:hover:not(:disabled) {
   color: var(--cian);
@@ -1922,40 +1971,73 @@ input {
   transition: opacity 200ms;
 }
 
-/* El globito con los avisos sin ver de los conectores (Claude Code y otras herramientas). */
+/* El globito con los avisos sin ver de los conectores (Claude Code y otras herramientas).
+   AA: el número va en blanco sobre tonos oscuros (≥ 4,5:1); «esperando» lleva texto oscuro sobre ámbar. */
 .actividad-insignia {
+  --tono: #e11d48;
+  --tono-alto: #f43f5e;
+  --tinta: #fff;
   position: absolute;
   top: 14px;
   right: 16px;
   z-index: 3;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 10px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 11px;
   display: grid;
   place-items: center;
-  /* AA (v2): blanco sobre #f43f5e daba 3,7:1 con texto de 11 px; sobre #e11d48 da 4,7:1. */
-  background: #e11d48;
-  color: #fff;
-  font-size: 11px;
+  background: linear-gradient(160deg, var(--tono-alto), var(--tono));
+  color: var(--tinta);
+  font-size: 11.5px;
   font-weight: 700;
-  box-shadow: 0 0 0 2px rgba(10, 10, 30, 0.85);
+  font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 0 2px rgba(10, 10, 30, 0.85), 0 4px 12px rgba(0, 0, 0, 0.4);
   pointer-events: none;
-  animation: insignia-aparece 260ms ease-out;
+  animation: insignia-aparece 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.actividad-insignia::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 2px solid var(--tono-alto);
+  animation: insignia-onda 2.2s ease-out 3;
+  opacity: 0;
 }
 .actividad-insignia[hidden] {
   display: none;
 }
 .actividad-insignia[data-tipo='terminado'] {
-  background: #10b981;
+  --tono: #047857;
+  --tono-alto: #10b981;
 }
 .actividad-insignia[data-tipo='esperando'] {
-  background: #f59e0b;
+  --tono: #f59e0b;
+  --tono-alto: #fcd34d;
+  --tinta: #1c1306;
 }
 @keyframes insignia-aparece {
   from {
     transform: scale(0.4);
     opacity: 0;
+  }
+}
+@keyframes insignia-onda {
+  0% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  70%,
+  100% {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .actividad-insignia,
+  .actividad-insignia::after {
+    animation: none;
   }
 }
 
@@ -1997,22 +2079,42 @@ input {
   gap: 6px;
 }
 .actividad-item {
-  padding: 7px 9px;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.04);
-  border-left: 3px solid #64748b;
+  --tono: #64748b;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tono) 16%, transparent), rgba(255, 255, 255, 0.03) 70%);
+  border: 1px solid color-mix(in srgb, var(--tono) 28%, transparent);
 }
 .actividad-esperando {
-  border-left-color: #f59e0b;
+  --tono: #f59e0b;
 }
 .actividad-terminado {
-  border-left-color: #10b981;
+  --tono: #10b981;
 }
 .actividad-error {
-  border-left-color: #f43f5e;
+  --tono: #f43f5e;
 }
 .actividad-trabajando {
-  border-left-color: #38bdf8;
+  --tono: #38bdf8;
+}
+.actividad-tipo::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--tono);
+  box-shadow: 0 0 6px var(--tono);
+  vertical-align: 1px;
+}
+.actividad-trabajando .actividad-tipo::before {
+  animation: latido-punto 1.4s ease-in-out infinite;
+}
+@keyframes latido-punto {
+  50% {
+    opacity: 0.35;
+  }
 }
 .actividad-cabeza {
   display: flex;

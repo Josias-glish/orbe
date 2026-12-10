@@ -1,6 +1,6 @@
 import { esIdIdentidad, perfilDe, type ConfigIdentidad } from '../../shared/identidad'
 import { DISENOS } from '../../shared/disenos'
-import { TAMANOS_ORBE, type Apariencia, type ClaveNueva, type ConfigVista, type InfoChat, type PeticionConfig } from '../../shared/tipos'
+import { TAMANOS_ORBE, type Apariencia, type ClaveNueva, type ConfigVista, type Diseno3d, type InfoChat, type PeticionConfig } from '../../shared/tipos'
 import { SECRETOS, type DefinicionSecreto, type EstadoCofre, type ResultadoCofre } from '../../shared/cofre'
 // v2:conectores — la sección Conectores vive en conectores-ui.ts
 import { SeccionConectores } from './conectores-ui'
@@ -80,6 +80,7 @@ interface Borrador {
   voz: { url: string; modelo: string; voz: string; clave: ClaveNueva }
   apariencia: Apariencia
   tamano: number
+  modeloPropio: boolean
   riveArchivo: string
   eventos: boolean
   identidad: ConfigIdentidad
@@ -95,7 +96,6 @@ export type Aparte = 'uso' | 'memoria' | 'voz' | 'fondo' | 'tutorial'
 const APARTES: Array<{ que: Aparte; nombre: string; detalle: string; icono: Parameters<typeof crearIcono>[0] }> = [
   { que: 'uso', nombre: 'Consumo', detalle: 'Tokens y dinero gastados', icono: 'consumo' },
   { que: 'memoria', nombre: 'Memoria', detalle: 'Lo que Orbe sabe de ti', icono: 'libro' },
-  { que: 'voz', nombre: 'Voz y dictado', detalle: 'Leer en voz alta y enviar al dictar', icono: 'altavoz' },
   { que: 'fondo', nombre: 'Fondo del chat', detalle: 'Elegir imagen, cambiarla o apagarla', icono: 'imagen' },
   { que: 'tutorial', nombre: 'Ver el tutorial', detalle: 'Repasar el panel paso a paso', icono: 'marca' }
 ]
@@ -114,10 +114,9 @@ export class VistaAjustes {
   private visionOcupada = false
   /** v2:interfaz — el modelo que responde (antes en la cabecera del chat; ahora solo aquí, en #ajustes-modelo). */
   private info: InfoChat | null = null
-  /** v2:interfaz — «Cargar tu diseño 3D»: si hay uno propio en uso y el último resultado. */
-  private disenoPropio = false
-  /** El nombre del diseño propio (de su calibración), para la opción «Personaje 3D». */
-  private disenoNombre: string | undefined
+  /** v2:interfaz — los diseños 3D guardados (cada uno es una opción de «Figura») y cuál se ve. */
+  private disenos: Diseno3d[] = []
+  private disenoElegido: string | null = null
   private disenoMensaje: { texto: string; error: boolean } | null = null
   private disenoOcupado = false
 
@@ -125,7 +124,9 @@ export class VistaAjustes {
     private readonly raiz: HTMLElement,
     private readonly alVolver: () => void,
     /** Lo que antes estaba en la barra lateral y ahora se abre desde aquí. */
-    private readonly alAbrirAparte: (que: Aparte) => void = () => {}
+    private readonly alAbrirAparte: (que: Aparte) => void = () => {},
+    /** Pinta los controles de voz (leer en voz alta, motor, velocidad…) dentro del grupo «Voz y dictado». */
+    private readonly pintarVoz: (destino: HTMLElement) => void = () => {}
   ) {}
 
   get visible(): boolean {
@@ -140,9 +141,7 @@ export class VistaAjustes {
     this.vision = await window.orbe.visionEstado().catch(() => null)
     await this.conectores.cargar() // v2:conectores
     this.info = await window.orbe.chatInfo().catch(() => null)
-    const diseno = await window.orbe.disenoEstado().catch(() => null)
-    this.disenoPropio = diseno?.propio ?? false
-    this.disenoNombre = diseno?.nombre
+    await this.leerDisenos()
     this.disenoMensaje = null
     try {
       this.vista = await window.orbe.configLeer()
@@ -157,6 +156,7 @@ export class VistaAjustes {
         voz: { url: v.voz.url, modelo: v.voz.modelo, voz: v.voz.voz, clave: undefined },
         apariencia: v.apariencia,
         tamano: v.tamano,
+        modeloPropio: v.modeloPropio,
         riveArchivo: v.riveArchivo,
         eventos: v.eventos,
         identidad: { ...v.identidad }
@@ -187,8 +187,7 @@ export class VistaAjustes {
     return [
       `${quien}${b.modelo ? ` · ${b.modelo}` : ''}`,
       `${figura} · avisos de Claude Code ${b.eventos ? 'activados' : 'apagados'}`,
-      b.dictado.url ? `${host(b.dictado.url)} · ${b.dictado.modelo}` : 'Sin configurar',
-      b.voz.url ? `${host(b.voz.url)} · ${b.voz.voz || b.voz.modelo}` : `Voces de ${SO.nombre}`,
+      `Dictado: ${b.dictado.url ? host(b.dictado.url) : 'sin configurar'} · voz: ${b.voz.url ? host(b.voz.url) : SO.nombre}`,
       b.identidad.id === 'orbe' ? 'Orbe (cercano, de tú)' : `${perfilDe(b.identidad).nombre} · trata de «${perfilDe(b.identidad).trato}»`,
       this.conectores.resumen(), // v2:conectores
       !this.vision || this.vision.proveedor === 'ninguno' ? 'Apagada' : `${this.vision.proveedor} · ${this.vision.activa ? 'lista' : (this.vision.motivo ?? '')}`
@@ -353,8 +352,8 @@ export class VistaAjustes {
     volver.title = 'Volver al chat'
     volver.setAttribute('aria-label', 'Volver al chat')
     volver.append(crearIcono('volver', 18))
-    const grupos = ['Inteligencia', 'Personaje y avisos', 'Dictado (micrófono)', 'Voz neuronal', 'Identidad', 'Conectores', 'Visión (ojos del Compañero)']
-    const GRUPO_CONECTORES = 5
+    const grupos = ['Inteligencia', 'Personaje y avisos', 'Voz y dictado', 'Identidad', 'Conectores', 'Visión (ojos del Compañero)']
+    const GRUPO_CONECTORES = 4
     volver.addEventListener('click', () => {
       if (this.grupo === null) this.alVolver()
       else {
@@ -467,20 +466,24 @@ export class VistaAjustes {
         this.campo('Modelo', this.texto(b.voz.modelo, (x) => (b.voz.modelo = x), 'gpt-4o-mini-tts', 'Modelo de la voz')),
         this.campo('Voz', this.texto(b.voz.voz, (x) => (b.voz.voz = x), 'onyx', 'Voz')),
         this.campoClave('Clave de la voz', v.voz.tieneClave, b.voz.clave, (x) => (b.voz.clave = x)),
-        el('p', 'memoria-nota', 'Con la voz neuronal, el texto de las respuestas viaja a este servicio. Actívala desde el altavoz de la cabecera (motor de voz).')
+        el('p', 'memoria-nota', 'Con la voz neuronal, el texto de las respuestas viaja a este servicio. Actívala arriba, en «Motor de voz».')
       )
     }
 
     // --- Personaje y avisos ---
     const apariencia = this.selector(
       [
-        { id: '3d', nombre: `Personaje 3D (${this.disenoPropio ? (this.disenoNombre ?? 'tu diseño') : 'el conejo'})` },
+        { id: '3d', nombre: 'Conejo 3D' },
+        // Cada diseño guardado es otra figura más: elegir el conejo no los borra.
+        ...this.disenos.map((d) => ({ id: `3d:${d.id}`, nombre: `${d.nombre.replace(/^./, (c) => c.toUpperCase())} (3D)` })),
         { id: 'personaje', nombre: 'Personaje dibujado (20 diseños)' },
         { id: 'rive', nombre: 'Personaje de Rive (archivo .riv)' },
         { id: 'orbe', nombre: 'Orbe clásico (sin cara)' }
       ],
-      b.apariencia,
+      b.apariencia === '3d' && b.modeloPropio && this.disenoElegido ? `3d:${this.disenoElegido}` : b.apariencia,
       (nuevo) => {
+        if (nuevo.startsWith('3d:')) return void this.elegirDiseno(nuevo.slice(3), b)
+        b.modeloPropio = false
         b.apariencia = nuevo as Apariencia
         this.pintar()
       },
@@ -495,7 +498,7 @@ export class VistaAjustes {
       },
       'Tamaño del personaje'
     )
-    const secPersonaje: (HTMLElement | null)[] = [this.campo('Figura', apariencia), this.campo('Tamaño', tamano), ...this.campoDiseno3d(b)]
+    const secPersonaje: (HTMLElement | null)[] = [this.campo('Figura', apariencia), b.apariencia === '3d' && b.modeloPropio ? this.notaCredito() : null, this.campo('Tamaño', tamano), ...this.campoDiseno3d(b)]
     if (b.apariencia === 'rive') {
       const fila = el('div', 'ajuste-clave')
       const ruta = this.texto(b.riveArchivo, (x) => (b.riveArchivo = x), 'C:\\ruta\\personaje.riv', 'Archivo .riv')
@@ -569,11 +572,23 @@ export class VistaAjustes {
       )
     }
 
+    // Los controles del antiguo menú de voz de la cabecera, aquí dentro (solo se piden con el grupo abierto).
+    const controlesVoz = el('div', 'ajuste-campo')
+    if (this.grupo === 2) this.pintarVoz(controlesVoz)
+
     const secciones = [
       this.seccion('Quién responde', ...responde),
       this.seccion('Personaje y avisos', ...secPersonaje),
-      this.seccion('Dictado (micrófono)', ...secDictado),
-      this.seccion('Voz neuronal (leer en voz alta)', ...secVoz),
+      // Voz y dictado, todo junto: lo de arriba se aplica al momento; los servicios, al guardar y reiniciar.
+      this.seccion(
+        'Voz y dictado',
+        controlesVoz,
+        el('h3', 'ajuste-titulo', 'Dictado (micrófono)'),
+        ...secDictado,
+        el('h3', 'ajuste-titulo', 'Voz neuronal (servicio)'),
+        ...secVoz,
+        el('p', 'memoria-nota', 'Leer en voz alta, motor, velocidad y tono se aplican al momento. Los servicios de dictado y voz, al guardar (Orbe se reinicia).')
+      ),
       this.seccion('Identidad', ...secIdentidad),
       this.seccion('Conectores · cofre cifrado', ...this.conectores.elementos([crearSeccionChrome() /* v2:chrome */])), // v2:conectores
       // v2:conectores — la clave de visión ya no está en Conectores: se guarda aquí, en su apartado.
@@ -585,7 +600,7 @@ export class VistaAjustes {
     secciones.forEach((sec, i) => (sec.hidden = this.grupo !== i))
     if (this.grupo === null) {
       const lista = el('div', 'ajustes-grupos')
-      const iconos = ['chip', 'conejo', 'micro', 'altavoz', 'sombrero', 'candado', 'ojo'] as const
+      const iconos = ['chip', 'conejo', 'micro', 'sombrero', 'candado', 'ojo'] as const
       const resumen = this.resumenes(b)
       grupos.forEach((nombre, i) => {
         const g = el('button', 'ajustes-grupo')
@@ -665,21 +680,23 @@ export class VistaAjustes {
     cargar.disabled = this.disenoOcupado
     cargar.addEventListener('click', () => void this.cargarDiseno(b))
     fila.append(cargar)
-    if (this.disenoPropio) {
-      const conejo = el('button', 'boton-memoria', 'Volver al conejo')
-      conejo.type = 'button'
-      conejo.id = 'volver-conejo'
-      conejo.disabled = this.disenoOcupado
-      conejo.addEventListener('click', () => {
-        void window.orbe.disenoQuitar().then(() => this.alCambiarDiseno(false, 'Vuelve el conejo.', b))
+    const elegido = this.disenos.find((d) => d.id === this.disenoElegido)
+    if (elegido) {
+      const borrar = el('button', 'boton-memoria', `Borrar «${elegido.nombre}»`)
+      borrar.type = 'button'
+      borrar.id = 'volver-conejo'
+      borrar.title = 'Lo quita de Orbe. Para ver el conejo sin borrarlo, elige «Conejo 3D» en Figura.'
+      borrar.disabled = this.disenoOcupado
+      borrar.addEventListener('click', () => {
+        void window.orbe.disenoQuitar().then(() => this.alCambiarDiseno('Diseño borrado.', b))
       })
-      fila.append(conejo)
+      fila.append(borrar)
     }
     const hijos = [
       this.campo(
         'Tu diseño 3D',
         fila,
-        `${this.disenoPropio ? 'Ahora se ve tu diseño.' : 'Ahora se ve el conejo.'} Un archivo .glb o .gltf de hasta 64 MB; se copia a la carpeta de datos de Orbe. Si no se puede cargar, vuelve el conejo.`
+        `${this.disenos.length ? 'Elige en «Figura» cuál de tus diseños se ve, o el conejo.' : 'Ahora se ve el conejo.'} Un archivo .glb o .gltf de hasta 64 MB; se copia a la carpeta de datos de Orbe. Si no se puede cargar, vuelve el conejo.`
       )
     ]
     if (this.disenoMensaje) hijos.push(el('p', this.disenoMensaje.error ? 'memoria-error' : 'memoria-nota', this.disenoMensaje.texto))
@@ -698,7 +715,7 @@ export class VistaAjustes {
         this.disenoMensaje = { texto: r.error, error: true }
         return this.pintar()
       }
-      this.alCambiarDiseno(true, 'Diseño cargado.', b)
+      await this.alCambiarDiseno('Diseño cargado.', b)
     } catch {
       this.disenoOcupado = false
       this.disenoMensaje = { texto: 'No he podido cargar el diseño.', error: true }
@@ -706,19 +723,59 @@ export class VistaAjustes {
     }
   }
 
-  private alCambiarDiseno(propio: boolean, texto: string, b: Borrador): void {
-    this.disenoPropio = propio
-    if (!propio) this.disenoNombre = undefined
-    if (this.vista?.apariencia === '3d') {
+  private async leerDisenos(): Promise<void> {
+    const estado = await window.orbe.disenoEstado().catch(() => null)
+    this.disenos = estado?.disenos ?? []
+    this.disenoElegido = estado?.elegido ?? null
+  }
+
+  /** Cambia de diseño 3D: si ya se ve uno, al momento; si no, se elige la figura 3D y hace falta guardar. */
+  private async elegirDiseno(id: string, b: Borrador): Promise<void> {
+    if (!(await window.orbe.disenoElegir(id).catch(() => false))) return
+    this.disenoElegido = id
+    b.apariencia = '3d'
+    b.modeloPropio = true
+    this.avisarFigura('Diseño cambiado.')
+  }
+
+  private async alCambiarDiseno(texto: string, b: Borrador): Promise<void> {
+    await this.leerDisenos()
+    b.modeloPropio = this.disenos.length > 0
+    if (b.modeloPropio) b.apariencia = '3d'
+    this.avisarFigura(texto)
+  }
+
+  /** Con un diseño 3D ya en pantalla, la figura se vuelve a montar al momento; si no, se ve al guardar y reiniciar. */
+  private avisarFigura(texto: string): void {
+    if (this.vista?.apariencia === '3d' && this.vista.modeloPropio) {
       window.dispatchEvent(new CustomEvent('orbe:figura'))
       this.disenoMensaje = { texto, error: false }
     } else {
-      // Otra figura en uso: el diseño se ve con la figura 3D, que necesita guardar y reiniciar.
-      b.apariencia = '3d'
       this.disenoMensaje = { texto: `${texto} Pulsa «Guardar y reiniciar Orbe» para verlo.`, error: false }
     }
     this.pintar()
   }
+
+  /** Quién hizo el diseño elegido y con qué licencia, con enlace al original. */
+  private notaCredito(): HTMLElement | null {
+    const c = this.disenos.find((d) => d.id === this.disenoElegido)?.credito
+    if (!c) return null
+    const partes = [`Modelo${c.titulo ? ` «${c.titulo}»` : ''}${c.autor ? ` de ${c.autor}` : ''}`, c.licencia ? `licencia ${c.licencia}` : '']
+    const nota = el('p', 'memoria-nota', partes.filter(Boolean).join(' · '))
+    nota.id = 'credito-diseno'
+    const fuente = c.fuente
+    if (fuente) {
+      const enlace = el('a', '', 'Ver original')
+      enlace.href = fuente
+      enlace.addEventListener('click', (ev) => {
+        ev.preventDefault()
+        window.orbe.abrirEnlace(fuente)
+      })
+      nota.append(' · ', enlace)
+    }
+    return nota
+  }
+
 
   private async guardar(): Promise<void> {
     const b = this.borrador
@@ -733,6 +790,7 @@ export class VistaAjustes {
       voz: { ...b.voz },
       apariencia: b.apariencia,
       tamano: b.tamano,
+      modeloPropio: b.modeloPropio,
       riveArchivo: b.riveArchivo,
       eventos: b.eventos,
       identidad: { ...b.identidad }

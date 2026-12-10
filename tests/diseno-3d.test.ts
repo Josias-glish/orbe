@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: { getPath: () => '', getAppPath: () => '', on: vi.fn() }, dialog: {}, ipcMain: { handle: vi.fn() }, screen: {} }))
-const { motivoDisenoNoValido } = await import('../src/main/personaje')
+const { creditoDe, motivoDisenoNoValido } = await import('../src/main/personaje')
 
 /** Cabecera GLB mínima: «glTF», versión, longitud y relleno. */
 function glb(version = 2): Uint8Array {
@@ -30,5 +30,26 @@ describe('«Cargar tu diseño 3D» valida el archivo (C14)', () => {
     expect(motivoDisenoNoValido('m.gltf', new Uint8Array(Buffer.from('{ esto no es json ………')))).toMatch(/no se puede leer/)
     expect(motivoDisenoNoValido('m.gltf', gltf({ asset: { version: '2.0' }, buffers: [{ uri: 'modelo.bin' }] }))).toMatch(/archivos aparte/)
     expect(motivoDisenoNoValido('m.gltf', gltf({ asset: { version: '2.0' }, images: [{ uri: 'piel.png' }] }))).toMatch(/archivos aparte/)
+  })
+})
+
+describe('creditoDe: quién hizo el diseño 3D', () => {
+  it('toma el «credito» del .json de calibración', () => {
+    const fuente = 'https://sketchfab.com/3d-models/drogon'
+    expect(creditoDe({ credito: { autor: 'eon', licencia: 'CC BY 4.0', fuente, titulo: 'Drogon' } }, { author: 'otro' })).toEqual({ autor: 'eon', licencia: 'CC BY 4.0', fuente, titulo: 'Drogon' })
+  })
+  it('si no, asset.extras del GLB (como lo deja Sketchfab), sin la dirección pegada al nombre', () => {
+    const extras = {
+      author: 'charliecatling (https://sketchfab.com/charliecatling)',
+      license: 'SKETCHFAB Standard (https://sketchfab.com/licenses)',
+      source: 'https://sketchfab.com/3d-models/wyvern-animated-1dc70bbf15c2456a85290c8613b6c1ff',
+      title: 'Wyvern animated'
+    }
+    expect(creditoDe(null, extras)).toEqual({ autor: 'charliecatling', licencia: 'SKETCHFAB Standard', fuente: extras.source, titulo: 'Wyvern animated' })
+  })
+  it('sin datos no hay crédito, y un enlace que no es https no se ofrece', () => {
+    expect(creditoDe(null, undefined)).toBeUndefined()
+    expect(creditoDe({ nombre: 'x' }, {})).toBeUndefined()
+    expect(creditoDe({ credito: { autor: 'a', fuente: 'javascript:alert(1)' } }, null)).toEqual({ autor: 'a' })
   })
 })

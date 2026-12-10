@@ -128,11 +128,13 @@ export class PanelChat {
         else if (que === 'memoria') void this.alternarMemoria()
         else if (que === 'tutorial') this.iniciarTutorial()
         else {
-          // Voz y fondo son menús sobre el chat: se vuelve a él y se abre el menú de su botón (oculto en la barra).
+          // El fondo es un menú sobre el chat: se vuelve a él y se abre el menú de su botón (oculto en la barra).
           this.volverAlChat()
           porId(`${que}-boton`).click()
         }
-      }
+      },
+      // La voz ya no es un menú aparte: sus controles se pintan dentro del grupo «Voz y dictado».
+      (destino) => void this.menuVoz.pintarEn(destino)
     )
     this.botonAjustes = porId('ajustes-boton')
     this.uso = new VistaUso(porId('uso'), () => this.cerrarUso())
@@ -958,12 +960,11 @@ export class PanelChat {
     }
   }
 
-  /** Llega el texto dictado: se añade al mensaje (y se envía si así se pidió en el menú de voz). */
+  /** Llega el texto dictado: se envía en el acto (si Orbe aún responde, se queda escrito para enviarlo después). */
   private alTextoDictado(texto: string): void {
     this.entrada.insertar(texto)
     this.entrada.enfocar()
-    const prefs = this.lector.obtenerPrefs()
-    if ((prefs.autoenviar || prefs.llamada) && !this.turno) this.entrada.enviar()
+    if (!this.turno) this.entrada.enviar()
   }
 
   /** Modo llamada: cuando Orbe ha terminado de responder y de hablar, vuelve a escuchar. */

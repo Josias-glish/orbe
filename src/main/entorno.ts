@@ -33,6 +33,15 @@ export interface LecturaEnv {
   usados: string[]
 }
 
+/** ¿La URL es la API de Sol (buildsol.ai)? Aquí, sin dependencias, para que la usen la configuración y la voz. */
+export function esSol(url: string): boolean {
+  try {
+    return /(^|\.)buildsol\.ai$/i.test(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
+
 /** Lee varios archivos .env; si una clave está en más de uno, gana el primero de la lista. */
 export function leerArchivosEnv(rutas: string[]): LecturaEnv {
   const valores: Record<string, string> = {}
@@ -153,6 +162,8 @@ export interface Config {
   apariencia: Apariencia
   /** Lado del personaje de la esquina (ORBE_TAMANO, uno de TAMANOS_ORBE). */
   tamano: number
+  /** Con la figura 3D, usar el diseño cargado en Ajustes (ORBE_MODELO_PROPIO, sí por defecto) o el conejo. */
+  modeloPropio: boolean
   /** Diseño del personaje dibujado (ORBE_DISENO): orbi, nimbo, pico… */
   diseno: string
   rive: { archivo: string; maquina: string }
@@ -324,6 +335,7 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
     if (TAMANOS_ORBE.some((t) => String(t.lado) === tamanoLeido)) tamano = Number(tamanoLeido)
     else avisos.push(`ORBE_TAMANO="${tamanoLeido}" no es válido (${TAMANOS_ORBE.map((t) => t.lado).join(', ')}); uso 150.`)
   }
+  const modeloPropio = leer('ORBE_MODELO_PROPIO').toLowerCase() !== 'no'
   let diseno = DISENOS[0].id
   const disenoLeido = leer('ORBE_DISENO').toLowerCase()
   if (disenoLeido) {
@@ -431,7 +443,8 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
       url: urlVoz || openaiUrl,
       clave: claveVoz,
       modelo: leer('ORBE_TTS_MODELO') || 'gpt-4o-mini-tts',
-      voz: leer('ORBE_TTS_VOZ') || 'onyx',
+      // «onyx» es una voz de OpenAI: a Sol le da 404 («Voice not found»). Sin voz elegida, Sol usa la suya por defecto.
+      voz: leer('ORBE_TTS_VOZ') || (esSol(urlVoz) ? '' : 'onyx'),
       instrucciones: leer('ORBE_TTS_INSTRUCCIONES') || INSTRUCCIONES_VOZ_POR_DEFECTO
     },
     contextoMax,
@@ -445,6 +458,7 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
     busqueda: { proveedor: busquedaProveedor, clave: busquedaClave, url: busquedaUrl },
     apariencia,
     tamano,
+    modeloPropio,
     diseno,
     rive: { archivo: riveArchivo, maquina: leer('ORBE_RIVE_MAQUINA') },
     modelo3d: leer('ORBE_MODELO_3D'),

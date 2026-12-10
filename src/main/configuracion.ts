@@ -23,6 +23,7 @@ export const CLAVES_EDITABLES = [
   'ORBE_TTS_VOZ',
   'ORBE_APARIENCIA',
   'ORBE_TAMANO',
+  'ORBE_MODELO_PROPIO',
   'ORBE_DISENO',
   'ORBE_RIVE_ARCHIVO',
   'ORBE_EVENTOS',
@@ -159,6 +160,11 @@ export function validarPeticion(p: unknown): { ok: true; cambios: Cambios } | { 
     if (!TAMANOS_ORBE.some((t) => t.lado === tamano)) return { ok: false, error: 'El tamaño del personaje no es válido.' }
     cambios['ORBE_TAMANO'] = String(tamano)
   }
+  const modeloPropio = o['modeloPropio']
+  if (modeloPropio !== undefined) {
+    if (typeof modeloPropio !== 'boolean') return { ok: false, error: 'El modelo 3D elegido no es válido.' }
+    cambios['ORBE_MODELO_PROPIO'] = modeloPropio ? 'si' : 'no'
+  }
   const diseno = o['diseno']
   if (diseno !== undefined) {
     if (typeof diseno !== 'string' || !DISENOS.some((d) => d.id === diseno)) return { ok: false, error: 'El diseño del personaje no existe.' }
@@ -207,6 +213,7 @@ export function vistaConfig(config: Config, valores: Record<string, string>): Co
     voz: { url: v('ORBE_TTS_URL'), modelo: v('ORBE_TTS_MODELO'), voz: v('ORBE_TTS_VOZ'), tieneClave: Boolean(v('ORBE_TTS_KEY')) },
     apariencia: config.apariencia,
     tamano: config.tamano,
+    modeloPropio: config.modeloPropio,
     diseno: config.diseno,
     riveArchivo: v('ORBE_RIVE_ARCHIVO'),
     eventos: config.eventos.activo,

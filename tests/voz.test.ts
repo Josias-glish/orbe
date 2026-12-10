@@ -433,12 +433,12 @@ describe('LectorVoz', () => {
 
   it('las preferencias se guardan y se recuperan en otro arranque; la velocidad se limita', () => {
     const { lector, datos } = montar()
-    lector.fijarPrefs({ activa: true, voz: 'sabina', velocidad: 9, autoenviar: true })
-    expect(lector.obtenerPrefs()).toEqual({ activa: true, voz: 'sabina', velocidad: VELOCIDAD_MAX, tono: 1, motor: 'windows', autoenviar: true, resumen: true, llamada: false })
+    lector.fijarPrefs({ activa: true, voz: 'sabina', velocidad: 9 })
+    expect(lector.obtenerPrefs()).toEqual({ activa: true, voz: 'sabina', velocidad: VELOCIDAD_MAX, tono: 1, motor: 'windows', resumen: true, llamada: false })
     lector.fijarPrefs({ velocidad: 0 })
     expect(lector.obtenerPrefs().velocidad).toBe(VELOCIDAD_MIN)
     const almacen: AlmacenPrefs = { getItem: (k) => datos.get(k) ?? null, setItem: () => undefined }
-    expect(new LectorVoz(null, almacen).obtenerPrefs()).toMatchObject({ activa: true, voz: 'sabina', autoenviar: true })
+    expect(new LectorVoz(null, almacen).obtenerPrefs()).toMatchObject({ activa: true, voz: 'sabina' })
   })
 
   it('un almacenamiento roto o inexistente no impide arrancar', () => {

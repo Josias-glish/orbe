@@ -21,6 +21,7 @@ import {
   LoopOnce,
   type AnimationAction,
   type AnimationClip,
+  type Bone,
   type Euler
 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -31,9 +32,18 @@ import { suavizar } from '../orbe/estados'
 import { nivelVoz } from '../voz/nivel'
 import type { Avatar, Reaccion } from './avatar'
 import { Director } from './director'
-import { POSE_NEUTRA, poseGesto, type IdGesto, type Pose } from './gestos'
+import { GESTOS_OCIOSOS, POSE_NEUTRA, poseGesto, type IdGesto, type Pose } from './gestos'
 import { aplicarDetalle, texturaDetalle } from './detalle-material'
-import { dibujarAdorno, dibujarMano, dibujarOjoLed } from './dibujo-led'
+import { dibujarAdorno, dibujarOjoLed } from './dibujo-led'
+import { completarEsqueleto } from './auto-esqueleto'
+
+/** Cuánto más allá de los huesos del borde llega la silueta (membrana y puntas de las alas). */
+const MARGEN_ALAS = 1.04
+/** Mientras Orbe trabaja (todo el turno, de herramienta en herramienta), el personaje vuela. */
+const TRABAJANDO: ReadonlySet<EstadoOrbe> = new Set(['pensando', 'respondiendo', 'actuando'])
+/** Tras el trabajo sigue volando este rato antes de aterrizar (entre dos pasos no baja y sube). */
+const ATERRIZAR_MS = 1500
+const azar = <T,>(lista: readonly T[]): T => lista[Math.floor(Math.random() * lista.length)]!
 
 /** Color de las luces (los «ojos» de las gafas y el contraluz) según el estado de la conversación. */
 const COLOR_ESTADO: Record<EstadoOrbe, string> = {
@@ -94,6 +104,12 @@ export class Personaje3D implements Avatar {
   private cursor: { x: number; y: number; cuando: number } | null = null
   private mirada = { x: 0, y: 0 }
   private paseo = { x: 0, y: 0, proximo: 0 }
+  /** Con el cursor quieto lo sigue mirando, pero de vez en cuando aparta la vista un momento. */
+  private vistazo = { x: 0, y: 0, hasta: 0, proximo: performance.now() + 4000 }
+  /** Cuándo trabajó por última vez, cuánto está volando (0–1) y cuándo toca hacer algo distinto en reposo. */
+  private ultimoTrabajo = -Infinity
+  private vuelo = 0
+  private proximaVariedad = performance.now() + 5000
   private parpadeo = 1
   private proximoParpadeo = performance.now() + 2500
   private pulsoEnergia = 0
@@ -110,8 +126,19 @@ export class Personaje3D implements Avatar {
   private dientesFuera = 0
   /** Apertura de la boca (0–1), suavizada desde el nivel de la voz. */
   private boca = 0
-  /** Las animaciones del GLB (si la calibración las nombra): el reposo en bucle y la que suena ahora. */
-  private animacion: { mezcla: AnimationMixer; reposo: AnimationAction; emocion?: AnimationAction; actual: AnimationAction } | null = null
+  /**
+   * Las animaciones del GLB: el reposo y la de trabajar (en bucle), las sueltas, la base a la que se vuelve (reposo o
+   * tarea) y la que suena ahora.
+   */
+  private animacion: {
+    mezcla: AnimationMixer
+    reposo: AnimationAction
+    tarea?: AnimationAction
+    emocion?: AnimationAction
+    sueltas: AnimationAction[]
+    base: AnimationAction
+    actual: AnimationAction
+  } | null = null
   private modelo: Object3D | null = null
   /** Dónde mira la cámara y cuánto abarca (media altura visible), ahora y hacia dónde va. */
   private marco: {
@@ -122,7 +149,6 @@ export class Personaje3D implements Avatar {
     x: number
     mitad: number
     objetivo: { x: number; mitad: number }
-    proxima: number
   } | null = null
 
   private visible = true
@@ -208,6 +234,12 @@ export class Personaje3D implements Avatar {
       })
     })
 
+    // Lo que su JSON no diga se deduce del propio modelo (sus clips y sus alas): así cualquier modelo nuevo se mueve.
+    const huesos: string[] = []
+    modelo.traverse((o) => (o as Bone).isBone && huesos.push(o.name))
+    const auto = completarEsqueleto(this.calibracion.esqueleto, { clips: gltf.animations.map((c) => c.name), huesos })
+    if (auto.esqueleto) this.calibracion.esqueleto = auto.esqueleto
+    if (auto.alas.length && !this.calibracion.encuadre.ancho) this.calibracion.encuadre.ancho = auto.alas
     // Con animaciones, se mide ya en la postura de reposo (no en la de modelado, que puede ser otra).
     this.prepararAnimaciones(modelo, gltf.animations)
     // Centrar y escalar a 1 de alto, con la base en y = 0: así el encuadre y las gafas no dependen del modelo.
@@ -240,8 +272,13 @@ export class Personaje3D implements Avatar {
   }
 
   /** Clips por nombre: el nombre exacto o lo que va tras «|» (Blender exporta «armadura|clip»). */
+  private static clip(clips: AnimationClip[], nombre: string): AnimationClip | undefined {
+    return clips.find((c) => c.name === nombre || c.name.endsWith(`|${nombre}`))
+  }
+
+  /** Una animación suelta: suena una vez y se queda en su última postura hasta que otra la funde. */
   private accion(clips: AnimationClip[], nombre: string): AnimationAction | undefined {
-    const clip = clips.find((c) => c.name === nombre || c.name.endsWith(`|${nombre}`))
+    const clip = Personaje3D.clip(clips, nombre)
     if (!clip || !this.animacion) return undefined
     const a = this.animacion.mezcla.clipAction(clip)
     a.setLoop(LoopOnce, 1)
@@ -252,16 +289,44 @@ export class Personaje3D implements Avatar {
   private prepararAnimaciones(modelo: Object3D, clips: AnimationClip[]): void {
     const nombres = this.calibracion.esqueleto?.animaciones
     if (!nombres) return
-    const clip = clips.find((c) => c.name === nombres.reposo || c.name.endsWith(`|${nombres.reposo}`))
+    const clip = Personaje3D.clip(clips, nombres.reposo)
     if (!clip) return
     const mezcla = new AnimationMixer(modelo)
     const reposo = mezcla.clipAction(clip).play()
-    this.animacion = { mezcla, reposo, actual: reposo }
+    this.animacion = { mezcla, reposo, sueltas: [], base: reposo, actual: reposo }
+    // La de trabajar (volar) va en bucle, como el reposo.
+    const tarea = nombres.tarea ? Personaje3D.clip(clips, nombres.tarea) : undefined
+    if (tarea) this.animacion.tarea = mezcla.clipAction(tarea)
     const emocion = nombres.emocion ? this.accion(clips, nombres.emocion.clip) : undefined
     if (emocion) this.animacion.emocion = emocion
-    // Al acabar una animación suelta se vuelve al reposo fundiendo, sin salto.
-    mezcla.addEventListener('finished', () => this.animacion && this.tocar(this.animacion.reposo))
+    // Lo que se cuela en el reposo de vez en cuando: la variedad, y también la emoción y el saludo.
+    this.animacion.sueltas = [nombres.emocion?.clip, nombres.saludo, ...(nombres.variedad ?? [])]
+      .map((n) => (n ? this.accion(clips, n) : undefined))
+      .filter((a): a is AnimationAction => a !== undefined)
+    // Al acabar una suelta se vuelve a la base (reposo, o volar si está trabajando) fundiendo, sin salto.
+    mezcla.addEventListener('finished', () => this.animacion && this.tocar(this.animacion.base))
     mezcla.update(0)
+  }
+
+  /**
+   * Vuela mientras trabaja y aterriza al acabar. En reposo, cada pocos segundos hace algo distinto: una animación
+   * suelta del modelo o un gesto (mirar alrededor, estirarse, un bailecito…), al azar para que no sea previsible.
+   */
+  private variar(ahora: number, volando: boolean): void {
+    const an = this.animacion
+    if (an) {
+      const base = volando && an.tarea ? an.tarea : an.reposo
+      if (base !== an.base) {
+        an.base = base
+        this.tocar(base)
+      }
+    }
+    if (volando || ahora < this.proximaVariedad) return
+    if (this.director.obtenerEstado() !== 'reposo' || this.director.estaDormido() || this.pose !== POSE_NEUTRA) return
+    if (an && an.actual !== an.base) return
+    this.proximaVariedad = ahora + 5000 + Math.random() * 9000
+    if (an?.sueltas.length && Math.random() < 0.6) this.tocar(azar(an.sueltas))
+    else this.director.gesticular(azar(GESTOS_OCIOSOS))
   }
 
   /** Pasa a otra animación fundiendo la de ahora (las sueltas se reinician desde el principio). */
@@ -367,7 +432,9 @@ export class Personaje3D implements Avatar {
       this.modelo?.traverse((o) => prefijos.some((p) => o.name.startsWith(p)) && bordes.push(o))
       if (this.huesos.cabeza) bordes.push(this.huesos.cabeza.hueso)
     }
-    this.marco = { centroY, frente: caja.max.z, mitadBase: alto / 2, bordes, x: 0, mitad: 0, objetivo: { x: 0, mitad: 0 }, proxima: 0 }
+    // Sin huesos que seguir, cabe también a lo ancho (un modelo con las alas abiertas es más ancho que alto).
+    const mitadBase = bordes.length ? alto / 2 : Math.max(alto / 2, ((caja.max.x - caja.min.x) / 2) * MARGEN_ALAS)
+    this.marco = { centroY, frente: caja.max.z, mitadBase, bordes, x: 0, mitad: 0, objetivo: { x: 0, mitad: 0 } }
     this.marco.objetivo = this.medirMarco()
     this.marco.x = this.marco.objetivo.x
     this.marco.mitad = this.marco.objetivo.mitad
@@ -383,7 +450,10 @@ export class Personaje3D implements Avatar {
     if (!m?.bordes.length) return { x: 0, mitad: m?.mitadBase ?? 0 }
     const caja = new Box3()
     for (const h of m.bordes) caja.expandByPoint(h.getWorldPosition(new Vector3()))
-    const mitad = Math.max(m.mitadBase, ((caja.max.x - caja.min.x) / 2) * 1.1, (caja.max.y - m.centroY) * 1.1)
+    // Los huesos son articulaciones: la membrana y las puntas de las alas llegan un poco más allá (de ahí el margen).
+    // Las alas también bajan al batir: cuenta lo de abajo del centro, no solo lo de arriba.
+    const alto = Math.max(caja.max.y - m.centroY, m.centroY - caja.min.y)
+    const mitad = Math.max(m.mitadBase, ((caja.max.x - caja.min.x) / 2) * MARGEN_ALAS, alto * MARGEN_ALAS)
     return { x: (caja.min.x + caja.max.x) / 2, mitad }
   }
 
@@ -395,16 +465,17 @@ export class Personaje3D implements Avatar {
     this.camara.lookAt(m.x, m.centroY, 0)
   }
 
-  /** Con `encuadre.ancho`, mira cada cuarto de segundo dónde están esos huesos y acerca o aleja la cámara suavemente. */
-  private seguirSilueta(ahora: number, dt: number): void {
+  /**
+   * Con `encuadre.ancho`, mira en cada cuadro dónde están esos huesos: si las alas se abren, la cámara se aleja en el
+   * acto (nada se sale del borde); si se recogen, se acerca despacio (sin dar bandazos).
+   */
+  private seguirSilueta(dt: number): void {
     const m = this.marco
     if (!m?.bordes.length) return
-    if (ahora > m.proxima) {
-      m.proxima = ahora + 250
-      m.objetivo = this.medirMarco()
-    }
-    m.x = suavizar(m.x, m.objetivo.x, dt, 0.35)
-    m.mitad = suavizar(m.mitad, m.objetivo.mitad, dt, 0.35)
+    m.objetivo = this.medirMarco()
+    const crece = m.objetivo.mitad > m.mitad
+    m.x = suavizar(m.x, m.objetivo.x, dt, crece ? 0.05 : 0.5)
+    m.mitad = suavizar(m.mitad, m.objetivo.mitad, dt, crece ? 0.05 : 0.8)
     this.colocarCamara()
   }
 
@@ -478,6 +549,8 @@ export class Personaje3D implements Avatar {
       expresion: this.director.actual(),
       dibujada: this.expresion,
       dormido: this.director.estaDormido(),
+      clip: this.animacion?.actual.getClip().name ?? null,
+      vuelo: Math.round(this.vuelo * 100) / 100,
       fps: Math.round(this.fps),
       triangulos: Math.round(this.triangulos),
       texturas: info.memory.textures,
@@ -558,8 +631,9 @@ export class Personaje3D implements Avatar {
       this.expresion = id
       this.cambioForma = ahora
       this.contenedor.dataset['expresion'] = id
-      const emocion = this.animacion?.emocion
-      if (emocion && this.calibracion.esqueleto?.animaciones?.emocion?.con.includes(id)) this.tocar(emocion)
+      // La emoción no interrumpe el vuelo.
+      const an = this.animacion
+      if (an?.emocion && an.base === an.reposo && this.calibracion.esqueleto?.animaciones?.emocion?.con.includes(id)) this.tocar(an.emocion)
     }
     const objetivo = EXPRESIONES[id]
     if (objetivo !== this.formaVisible && ahora - this.cambioForma > 70) this.formaVisible = objetivo
@@ -573,21 +647,44 @@ export class Personaje3D implements Avatar {
     this.parpadeo = Math.min(1, this.parpadeo + dt * 8)
     if (ahora - this.cambioForma < 140) this.parpadeo = Math.min(this.parpadeo, Math.abs(ahora - this.cambioForma - 70) / 70)
 
-    // Mirada: el cursor si se movió hace poco; si no, la de la expresión o un paseo tranquilo.
+    // Mirada: el cursor si se acaba de mover; leyendo, de lado a lado; la de la expresión; y si no, el cursor aunque
+    // esté quieto, con algún vistazo suelto a otra parte (sin cursor, un paseo tranquilo).
+    const estado = this.director.obtenerEstado()
+    if (ahora > this.vistazo.proximo) {
+      this.vistazo = {
+        x: (Math.random() - 0.5) * 1.2,
+        y: (Math.random() - 0.5) * 0.6,
+        hasta: ahora + 400 + Math.random() * 900,
+        proximo: ahora + 3000 + Math.random() * 6000
+      }
+    }
     let meta2 = { x: 0, y: 0 }
-    if (this.cursor && ahora - this.cursor.cuando < 4000) {
+    const haciaCursor = (): { x: number; y: number } => {
       const r = this.contenedor.getBoundingClientRect()
-      const dx = this.cursor.x - (window.screenX + r.left + r.width / 2)
-      const dy = this.cursor.y - (window.screenY + r.top + r.height / 2)
-      meta2 = { x: dx / (Math.abs(dx) + 160), y: dy / (Math.abs(dy) + 160) }
-    } else if (this.director.obtenerEstado() === 'leyendo') {
+      const dx = this.cursor!.x - (window.screenX + r.left + r.width / 2)
+      const dy = this.cursor!.y - (window.screenY + r.top + r.height / 2)
+      return { x: dx / (Math.abs(dx) + 160), y: dy / (Math.abs(dy) + 160) }
+    }
+    if (this.director.estaDormido()) {
+      meta2 = { x: 0, y: 0.25 }
+    } else if (this.cursor && ahora - this.cursor.cuando < 1200) {
+      meta2 = haciaCursor()
+    } else if (estado === 'leyendo') {
       meta2 = { x: Math.sin(this.t * 2.4) * 0.8, y: 0.2 }
     } else if (objetivo.mirada) {
       meta2 = objetivo.mirada
+    } else if (ahora < this.vistazo.hasta) {
+      meta2 = this.vistazo
+    } else if (this.cursor) {
+      meta2 = haciaCursor()
     } else {
       if (ahora > this.paseo.proximo) this.paseo = { x: (Math.random() - 0.5) * 0.6, y: (Math.random() - 0.5) * 0.3, proximo: ahora + 2000 + Math.random() * 3500 }
       meta2 = this.paseo
     }
+    if (TRABAJANDO.has(estado)) this.ultimoTrabajo = ahora
+    const volando = ahora - this.ultimoTrabajo < ATERRIZAR_MS
+    this.vuelo = suavizar(this.vuelo, volando ? 1 : 0, dt, 0.35)
+    this.variar(ahora, volando)
     this.mirada.x = suavizar(this.mirada.x, meta2.x, dt, 0.12)
     this.mirada.y = suavizar(this.mirada.y, meta2.y, dt, 0.12)
     this.pulsoEnergia = Math.max(0, this.pulsoEnergia - dt * 1.6)
@@ -603,12 +700,17 @@ export class Personaje3D implements Avatar {
     const alto = this.altoModelo
     // Con hueso de cabeza, la cabeza hace casi todo el giro y el cuerpo apenas acompaña.
     const cuerpo = this.huesos.cabeza ? 0.35 : 1
+    // Un balanceo lento con periodos que no casan entre sí: nunca se repite igual.
+    const t = this.t
+    const deriva = Math.sin(t * 0.37) * 0.6 + Math.sin(t * 0.91 + 1.3) * 0.3 + Math.sin(t * 0.17 + 2.1) * 0.4
     this.pivote.rotation.set(
-      this.mirada.y * 0.18 * cuerpo + p.rotX,
-      this.mirada.x * 0.42 * cuerpo + p.rotY,
-      (-(c.inclinacion + Math.sin(this.t * 0.9) * 1.2) * Math.PI) / 180 + p.rotZ
+      this.mirada.y * 0.18 * cuerpo + p.rotX + Math.sin(t * 0.53 + 0.7) * 0.02,
+      this.mirada.x * 0.42 * cuerpo + p.rotY + deriva * 0.05,
+      (-(c.inclinacion + Math.sin(t * 0.9) * 1.2) * Math.PI) / 180 + p.rotZ
     )
-    this.pivote.position.set(p.posX * alto, bote * 0.035 + p.posY * alto, 0)
+    // Volando se eleva un poco y flota arriba y abajo.
+    const flota = this.vuelo * (0.02 + Math.sin(t * 2.2) * 0.012)
+    this.pivote.position.set(p.posX * alto, bote * 0.035 + p.posY * alto + flota * alto, 0)
     this.pivote.scale.set((1 + respira * 0.4) * p.escalaX, (1 + respira) * p.escalaY, (1 + respira * 0.4) * p.escalaX)
 
     this.colorLuz.lerp(this.colorObjetivo, Math.min(1, dt * 4))
@@ -616,7 +718,7 @@ export class Personaje3D implements Avatar {
     this.contraluz.intensity = 1.3 + this.pulsoEnergia * 1.2 + Math.sin(this.t * 2) * 0.1
 
     this.moverHuesos(dt)
-    this.seguirSilueta(ahora, dt)
+    this.seguirSilueta(dt)
     this.dibujarLentes()
     this.dibujarAdornos()
   }
@@ -655,6 +757,5 @@ export class Personaje3D implements Avatar {
     if (!ctx) return
     ctx.clearRect(0, 0, this.capaAdornos.width, this.capaAdornos.height)
     dibujarAdorno(ctx, this.formaVisible.adorno, this.t, this.capaAdornos.width)
-    if (this.pose.mano !== null) dibujarMano(ctx, this.capaAdornos.width, this.pose.mano)
   }
 }

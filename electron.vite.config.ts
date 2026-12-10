@@ -15,6 +15,9 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
+    // El .env de la raíz es de Orbe (Ajustes lo reescribe y reinicia): si Vite lo vigilara, se reiniciaría a la vez y
+    // la ventana relanzada en desarrollo quedaría en blanco. La interfaz no usa import.meta.env.
+    envDir: resolve(__dirname, 'src/renderer'),
     build: {
       rollupOptions: {
         input: {

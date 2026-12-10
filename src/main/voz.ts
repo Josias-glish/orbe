@@ -2,6 +2,7 @@ import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { CANALES, type InfoVoz, type ResultadoDictado, type ResultadoSintesis } from '../shared/tipos'
 import { ErrorChat, aErrorOrbe, crearError } from './chat/errores'
 import { errorDesdeHttp, normalizarUrlBase } from './chat/proveedor-openai'
+import { esSol } from './entorno'
 
 export const MAX_BYTES_AUDIO = 20 * 1024 * 1024
 const MIME_PERMITIDO = /^audio\/(webm|ogg|mp4|mpeg|mp3|wav|x-wav|wave|flac|m4a|x-m4a)\s*(;.*)?$/i
@@ -96,14 +97,7 @@ export class ServicioDictado {
   }
 }
 
-/** ¿La URL es la API de Sol (buildsol.ai)? */
-export function esSol(url: string): boolean {
-  try {
-    return /(^|\.)buildsol\.ai$/i.test(new URL(url).hostname)
-  } catch {
-    return false
-  }
-}
+export { esSol }
 
 /** Una frase como mucho: la API admite 4096 caracteres, pero cada petición es una frase suelta para empezar a hablar pronto. */
 export const MAX_CARACTERES_SINTESIS = 1000

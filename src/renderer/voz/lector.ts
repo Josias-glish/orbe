@@ -12,15 +12,13 @@ export interface PrefsVoz {
   tono: number
   /** Voces de Windows (gratis, sin conexión) o voz neuronal de un servicio externo (más natural, con tu clave). */
   motor: MotorVoz
-  /** Enviar el mensaje en cuanto termina el dictado. */
-  autoenviar: boolean
   /** Decir solo lo importante: las primeras frases de cada respuesta, no la respuesta entera. */
   resumen: boolean
   /** Modo llamada: al terminar de hablar vuelve a escuchar y envía en cuanto te callas. */
   llamada: boolean
 }
 
-export const PREFS_POR_DEFECTO: PrefsVoz = { activa: false, voz: null, velocidad: 1, tono: 1, motor: 'windows', autoenviar: false, resumen: true, llamada: false }
+export const PREFS_POR_DEFECTO: PrefsVoz = { activa: false, voz: null, velocidad: 1, tono: 1, motor: 'windows', resumen: true, llamada: false }
 /** Con «solo lo importante», cuántas frases se dicen de cada respuesta. */
 export const FRASES_RESUMEN = 2
 export const VELOCIDAD_MIN = 0.6
@@ -155,7 +153,6 @@ export class LectorVoz {
         velocidad: redondear(typeof c.velocidad === 'number' ? c.velocidad : 1, VELOCIDAD_MIN, VELOCIDAD_MAX, 1),
         tono: redondear(typeof c.tono === 'number' ? c.tono : 1, TONO_MIN, TONO_MAX, 1),
         motor: c.motor === 'neuronal' ? 'neuronal' : 'windows',
-        autoenviar: c.autoenviar === true,
         resumen: c.resumen !== false,
         llamada: c.llamada === true
       }

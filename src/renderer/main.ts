@@ -69,7 +69,9 @@ async function montarFigura(): Promise<void> {
       canvas.hidden = true
       caja.classList.add('con-personaje', 'con-3d')
       const { Personaje3D } = await import('./personaje/personaje-3d')
-      orbe.poner(await Personaje3D.crear(caja, recursos.modelo3d))
+      // Un diseño propio no lleva las gafas del conejo salvo que su calibración las pida (si no, flotan delante).
+      const modelo = recursos.propio ? { ...recursos.modelo3d, calibracion: { gafas: false, ...recursos.modelo3d.calibracion } } : recursos.modelo3d
+      orbe.poner(await Personaje3D.crear(caja, modelo))
       return
     } catch (e) {
       console.warn('[orbe] Personaje 3D no disponible:', e)

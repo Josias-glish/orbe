@@ -23,3 +23,6 @@ google-cliente.json
 client_secret*.json
 credentials.json
 token*.json
+
+# Modelos 3D con licencia que no permite redistribuirlos: solo en local
+modelos/wyvern/
