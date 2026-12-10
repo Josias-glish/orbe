@@ -441,6 +441,14 @@ describe('LectorVoz', () => {
     expect(new LectorVoz(null, almacen).obtenerPrefs()).toMatchObject({ activa: true, voz: 'sabina' })
   })
 
+  it('el modo llamada no se recupera en otro arranque: el micrófono no se abre solo', () => {
+    const { lector, datos } = montar()
+    lector.fijarPrefs({ activa: true, llamada: true })
+    expect(lector.obtenerPrefs().llamada).toBe(true)
+    const almacen: AlmacenPrefs = { getItem: (k) => datos.get(k) ?? null, setItem: () => undefined }
+    expect(new LectorVoz(null, almacen).obtenerPrefs()).toMatchObject({ activa: true, llamada: false })
+  })
+
   it('un almacenamiento roto o inexistente no impide arrancar', () => {
     const roto: AlmacenPrefs = { getItem: () => '{ no es json', setItem: () => undefined }
     expect(new LectorVoz(null, roto).obtenerPrefs()).toEqual(PREFS_POR_DEFECTO)
