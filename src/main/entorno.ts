@@ -2,7 +2,7 @@ import { PROVEEDORES, type ProveedorVision } from './vision/proveedores'
 import { existsSync, readFileSync } from 'node:fs'
 import { DISENOS } from '../shared/disenos'
 import { esIdIdentidad, type ConfigIdentidad } from '../shared/identidad'
-import { NIVELES_ESFUERZO, type Apariencia } from '../shared/tipos'
+import { NIVELES_ESFUERZO, TAMANOS_ORBE, type Apariencia } from '../shared/tipos'
 import type { Esfuerzo } from './chat/proveedor'
 
 /** Lee un archivo .env: líneas CLAVE=valor, comentarios con #, valores opcionalmente entre comillas. */
@@ -151,6 +151,8 @@ export interface Config {
   busqueda: { proveedor: ProveedorBusquedaConfig | null; clave: string; url: string }
   /** La figura de la esquina (ORBE_APARIENCIA) y, para Rive, el archivo .riv y su máquina de estados. */
   apariencia: Apariencia
+  /** Lado del personaje de la esquina (ORBE_TAMANO, uno de TAMANOS_ORBE). */
+  tamano: number
   /** Diseño del personaje dibujado (ORBE_DISENO): orbi, nimbo, pico… */
   diseno: string
   rive: { archivo: string; maquina: string }
@@ -316,6 +318,12 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
   let apariencia: Apariencia = '3d'
   if (aparienciaLeida === 'orbe' || aparienciaLeida === 'rive' || aparienciaLeida === 'personaje' || aparienciaLeida === '3d') apariencia = aparienciaLeida
   else if (aparienciaLeida) avisos.push(`ORBE_APARIENCIA="${aparienciaLeida}" no es válida (3d, personaje, orbe o rive); uso el personaje 3D.`)
+  let tamano = 150
+  const tamanoLeido = leer('ORBE_TAMANO')
+  if (tamanoLeido) {
+    if (TAMANOS_ORBE.some((t) => String(t.lado) === tamanoLeido)) tamano = Number(tamanoLeido)
+    else avisos.push(`ORBE_TAMANO="${tamanoLeido}" no es válido (${TAMANOS_ORBE.map((t) => t.lado).join(', ')}); uso 150.`)
+  }
   let diseno = DISENOS[0].id
   const disenoLeido = leer('ORBE_DISENO').toLowerCase()
   if (disenoLeido) {
@@ -436,6 +444,7 @@ export function resolverConfig(delEnv: Record<string, string>, proceso: NodeJS.P
     agente: { activo: agenteActivo, pasos: pasosAgente, busquedaMax, permitirLocal, dominios, ecc, proactivoMin },
     busqueda: { proveedor: busquedaProveedor, clave: busquedaClave, url: busquedaUrl },
     apariencia,
+    tamano,
     diseno,
     rive: { archivo: riveArchivo, maquina: leer('ORBE_RIVE_MAQUINA') },
     modelo3d: leer('ORBE_MODELO_3D'),

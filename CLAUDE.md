@@ -90,6 +90,8 @@ por eso el límite del diseño pasó de 40 a 64 MB; el balanceo del cuello del r
 ligeras en `Downloads\wyvern-opciones\`); Nox quedó en `personaje\respaldo-nox\`. Ojo: Blender importa mal este
 GLB (patas estiradas como un palo); three.js lo pinta bien, así que se edita con `@gltf-transform`, no con Blender.
 `nombre` de la calibración da el texto de la opción de Ajustes («Personaje 3D (el dragón)»).
+v1.29.1: `ORBE_TAMANO` (Ajustes → Personaje → Tamaño: 150/220/300/340) fija el lado de la caja del personaje; `fijarLadoOrbe()`
+escala la ventana plegada, el bocadillo y la parte del personaje del panel, y la caja CSS (`--caja-orbe`) se inyecta al cargar.
 
 v1.7.0 (**Etapa 1, Gmail**: OAuth de escritorio, `gmail_buscar`, `gmail_leer`, `gmail_borrador`, botón Conectar).
 
